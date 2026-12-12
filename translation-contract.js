@@ -1,6 +1,6 @@
 (function (root) {
   "use strict";
-  const PROMPT_VERSION = "manga-tr-6";
+  const PROMPT_VERSION = "manga-tr-7";
   const OPUS = Object.freeze({ id: "opus", model: "onnx-community/opus-mt-tc-big-en-tr", version: "ce128ea8-q8-vocabfix1-sentences5" });
   // Chrome's built-in on-device Translator API. The provider appends the browser major version, since the model ships with Chrome.
   // The offscreen engine (translation-worker) never receives this mode; content.js maps it to OPUS when the API is unusable.
@@ -99,9 +99,49 @@
     for (const b of request.balloons) for (const match of b.text.matchAll(/\b[A-Z][a-z]{2,}(?:[- ][A-Z][a-z]{2,})?\b/g)) {
       const name = match[0], prefix = b.text.slice(0, match.index).trim(), suffix = b.text.slice(match.index + name.length);
       const likelyName = name.includes(' ') || /^\s*[:,]/.test(suffix) || (prefix && !/[.!?]$/.test(prefix));
-      if (likelyName && !isTranslatedName(name, prefix, suffix) && !suffix.startsWith("'") && !name.split(/[- ]/).every(w => common.has(w)) && !Object.keys(out).some(k => k.toLowerCase() === name.toLowerCase())) out[name] = name;
+      // Cümle başındaki söz ve ünlem ("Okay,", "Seriously,", "Huh,") ad değildir; korunursa çevrilmeden kalır ("Okay, gidelim!").
+      const lower = name.toLowerCase(), discourse = SENTENCE_START.test(prefix) && (ENGLISH.has(lower) || NOT_NAMES.has(lower) || SOUND.test(lower));
+      if (likelyName && !discourse && !isTranslatedName(name, prefix, suffix) && !suffix.startsWith("'") && !name.split(/[- ]/).every(w => common.has(w)) && !Object.keys(out).some(k => k.toLowerCase() === name.toLowerCase())) out[name] = name;
     }
     return out;
+  }
+  // Türkçe çıktıda kalmaması gereken yaygın İngilizce kelimeler. Türkçede de kelime veya ünlem olanlar
+  // (on, can, son, her, his, not, it, be, bin, ok, of, as, at, an, in, is, has, hey) ve ad olabilenler (Will, May, Go, So, Do) bilerek yok.
+  const ENGLISH = new Set(("the you your yours yourself they them their we our she him hers its my me myself this these those that what where when why who which whose how there here " +
+    "are was were been being does did have would could should must might let let's get give take make know think want need see tell come going gonna wanna gotta wait run help kill die leave stay hurry listen shut believe " +
+    "and but or if because with without from about into for to just only also very really seriously actually honestly probably maybe never always again still already even ever than then now too well right " +
+    "okay alright yeah yep nope please sorry thanks thank hello goodbye welcome anyway whatever exactly together something nothing everything anything someone anyone everyone somebody nobody everybody " +
+    "guys dude mom dad mommy daddy damn dammit hell shit fuck fucking crap geez jeez gosh translation " +
+    "don't doesn't didn't isn't aren't wasn't weren't can't won't wouldn't couldn't shouldn't haven't hasn't i'm i'll i've i'd you're you'll you've you'd it's that's what's there's here's he's she's we're we'll we've they're they'll they've who's where's ain't").split(" "));
+  // Türkçede de aynen yazılan ünlemler ve ünlüsüz ses taklitleri: "Hey!", "Ah...", "Hmm", "Haha", "Tch", "Zzz".
+  const SOUND = /^(?:a+h+|o+h+|e+h+|h+e+y+|a*(?:h+a+)+h*|e*(?:h+e+)+h*|h+m+|m+|[bcdfghjklmnpqrstvwxz]+)$/;
+  const WORD = /[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu, SENTENCE_START = /(?:^|[.!?…:;"(\-–—])["'(\s]*$/u;
+  const lowerWord = w => w.toLocaleLowerCase("en").replace(/’/g, "'");
+  /** Çıktıda kalan İngilizce kelimeler. Sözlük/ad terimindeki, kaynakta tırnak içindeki veya cümle ortasında büyük harfle yazılmış (özel ad: "Down sendromu") kelimeler sayılmaz. */
+  function englishLeft(text, source, dictionary) {
+    const allowed = new Set(Object.values(dictionary || {}).flatMap(v => (String(v).match(WORD) || []).map(lowerWord)));
+    for (const q of source.matchAll(/"([^"]+)"|(?<![\p{L}\p{N}])'([^']+)'(?![\p{L}\p{N}])/gu)) for (const w of (q[1] ?? q[2]).match(WORD) || []) allowed.add(lowerWord(w));
+    const letters = source.match(/\p{L}/gu) || [], shouting = (source.match(/\p{Lu}/gu) || []).length > letters.length * 0.7;
+    if (!shouting) for (const m of source.matchAll(WORD)) if (/^\p{Lu}/u.test(m[0]) && !/^I(?:$|')/.test(m[0]) && !SENTENCE_START.test(source.slice(0, m.index))) allowed.add(lowerWord(m[0]));
+    // Büyük harfli Türkçede "I" noktasızdır ("HIM" = hım); böyle kelimeler İngilizce sayılmaz.
+    return (text.match(WORD) || []).filter(w => !(w.length > 1 && w.includes("I") && w === w.toLocaleUpperCase("en"))).map(lowerWord).filter(w => ENGLISH.has(w) && !allowed.has(w));
+  }
+  // Sözlük terimi Türkçe ek alabilir: "gölge ordusu" → "gölge ordusunu", "gölge ordumuz", "gölge orduları"; "Avcı" → "Avcı'ya".
+  // Ünlüyle başlayan ekten önce son ünsüz yumuşar ("kitap" → "kitabı", "Kılıç" → "Kılıcı", "renk" → "rengi") veya dar ünlü düşer ("şehir" → "şehri").
+  const SOFT = { p: "b", ç: "c", t: "d", k: "ğ", g: "ğ" }, HARD = { b: "p", c: "ç", d: "t", ğ: "k" };
+  function hasTerm(text, term) {
+    const t = String(text || "").toLocaleLowerCase("tr").replace(/’/g, "'"), g = String(term || "").toLocaleLowerCase("tr").replace(/’/g, "'").trim();
+    if (t.includes(g)) return true;
+    const cut = g.lastIndexOf(" ") + 1, head = g.slice(0, cut), last = g.slice(cut), forms = [];
+    // Tek heceli tek kelime yumuşamaz ("at" → "atı", "adı" değil); "nk" ("renk" → "rengi") ve çok kelimeli terim ("Kara Taç" → "Kara Tacı") yumuşar.
+    const multi = head || (last.match(/[aeıioöuü]/g) || []).length > 1;
+    const soft = w => /nk$/.test(w) ? w.slice(0, -1) + "g" : multi && SOFT[w.at(-1)] ? w.slice(0, -1) + SOFT[w.at(-1)] : null;
+    const drop = last.match(/^(.*[aeıioöuü][^aeıioöuü])[ıiuü]([^aeıioöuü])$/u);
+    for (const [w, own] of [[last, true], [drop && drop[1] + drop[2], false]]) if (w) { if (!own) forms.push([w, true]); const s = soft(w); if (s) forms.push([s, true]); }
+    // Tamlamada iyelik eki düşer veya değişir; yalnızca çok kelimeli terimde ("Ali" → "al" gevşekliği olmasın).
+    const root = head && (last.match(/^(.+?[aeıioöuü])s[ıiuü]$/u) || last.match(/^(.+[^aeıioöuü])[ıiuü]$/u))?.[1];
+    if (root?.length >= 3) { forms.push([root, false]); const hard = /ng$/.test(root) ? root.slice(0, -1) + "k" : HARD[root.at(-1)] && root.slice(0, -1) + HARD[root.at(-1)]; if (hard) forms.push([hard, false]); }
+    return forms.some(([w, vowel]) => new RegExp("(?<![\\p{L}\\p{N}])" + (head + w).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + (vowel ? "[aeıioöuü]" : ""), "u").test(t));
   }
   /** Tek balonun çevirisini denetler: null = sorunsuz; hard = gösterilemez (boş, aşırı uzun, çevrilmemiş); diğerleri gösterilir ama işaretlenir. */
   function issue(raw, input, dictionary) {
@@ -113,13 +153,21 @@
     const literal = input.text.replace(/[.!?…]+$/,'').trim();
     const allowedLiteral = (terms(literal,dictionary).some(([k,v])=> k.toLowerCase()===literal.toLowerCase() && v.toLowerCase()===literal.toLowerCase())
       || /^(?:HP|MP|XP|EXP|SP|ATK|DEF|STR|INT|AGI|VIT|LVL?)\b[\s:=+\d/.,%-]*$/i.test(literal));
-    if (!allowedLiteral && /[A-Za-z]/.test(input.text) && sourceWords.length && sourceWords.length === outputWords.length && sourceWords.every((w,i)=>w===outputWords[i])) return { hard: true, message: sourceWords.length<=4 ? "Kısa İngilizce replik çevrilmeden döndü." : "İngilizce metin çevrilmeden döndü." };
-    if (sourceWords.length<=4) { const common=new Set("the you they him her your with should could this that it to for me my of from would have them are was will no yes please run wait stop don't what where when who why how away".split(" ")); if(outputWords.filter(w=>common.has(w)).length>=2)return {hard:true,message:"Kısa İngilizce replik çevrilmeden döndü."}; }
+    // Yalnızca ortak ünlem ve korunan ad/terimden oluşan replik ("Hey, Jinwoo!", "Hmm...") aynen kalabilir.
+    const kept = new Set(Object.values(dictionary || {}).flatMap(v => (String(v).match(/[\p{L}\p{N}]+/gu) || []).map(w => w.toLocaleLowerCase("en"))));
+    if (!allowedLiteral && /[A-Za-z]/.test(input.text) && sourceWords.length && sourceWords.length === outputWords.length && sourceWords.every((w,i)=>w===outputWords[i]) && !sourceWords.every(w=>SOUND.test(w)||kept.has(w))) return { hard: true, message: sourceWords.length<=4 ? "Kısa İngilizce replik çevrilmeden döndü." : "İngilizce metin çevrilmeden döndü." };
+    // Yarım çeviri: kısa replikte kaynaktan kopyalanmış tek İngilizce kelime ("Seriously mi?", "Tamam, let's go!") ya da
+    // çıktının yarısı İngilizce kelime. Türkçeyle aynı yazılan kelimeler (ne, on, son, can, her, fire) listede yok.
+    if (!allowedLiteral) {
+      const left = englishLeft(text, input.text, dictionary), source = (input.text.match(WORD) || []).map(lowerWord);
+      if (source.length <= 6 && left.some(w => source.includes(w))) return { hard: true, message: "Kısa İngilizce replik yarım çevrildi." };
+      if (left.length >= 2 && left.length * 2 >= (text.match(WORD) || []).length) return { hard: true, message: "İngilizce metin çevrilmeden döndü." };
+    }
     const originalNumbers = (input.text.match(/\d+(?:[.,]\d+)*/g) || []).map(numberForms), outputNumbers = text.match(/\d+(?:[.,]\d+)*/g) || [];
     const unmatched = [...outputNumbers];
     for (const forms of originalNumbers) { const i = unmatched.findIndex(n => forms.has(n)); if (i >= 0) unmatched.splice(i, 1); else return { hard: false, message: "sayı kayboldu veya tekrarı korunmadı." }; }
     if (unmatched.length) return { hard: false, message: "sayı eklendi veya gereksiz tekrarlandı." };
-    for (const [, target] of terms(input.text, dictionary)) if (!text.toLocaleLowerCase("tr").includes(target.toLocaleLowerCase("tr"))) return { hard: false, message: "bir karakter adı veya sözlük terimi korunmadı." };
+    for (const [, target] of terms(input.text, dictionary)) if (!hasTerm(text, target)) return { hard: false, message: "bir karakter adı veya sözlük terimi korunmadı." };
     return null;
   }
   /** Hoşgörülü doğrulama: tek sorunlu balon diğerlerini düşürmez. Gösterilemeyen çeviri null olur (balon özgün hâliyle kalır). */
@@ -339,7 +387,7 @@
     const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
     return "context:" + Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
   }
-  const api = { DEFAULT_SETTINGS, normalizeOverlayFont, sanitizeSettings, memoryOptions, dialogue, storageIdentity, PROMPT_VERSION, GEMMA_MODEL, gemmaPrompt, OPUS, CHROME, wasmThreads, MODES, glossary, options, normalizeRequest, protectedGlossary, terms, termRegex, issue, settle, validate, cacheIdentity, prepareSource, splitSentences, trimRepeats, isCredit, continues, canJoinBalloons, joinSources, splitTranslation, continuationGroups };
+  const api = { DEFAULT_SETTINGS, normalizeOverlayFont, sanitizeSettings, memoryOptions, dialogue, storageIdentity, PROMPT_VERSION, GEMMA_MODEL, gemmaPrompt, OPUS, CHROME, wasmThreads, MODES, glossary, options, normalizeRequest, protectedGlossary, terms, termRegex, hasTerm, issue, settle, validate, cacheIdentity, prepareSource, splitSentences, trimRepeats, isCredit, continues, canJoinBalloons, joinSources, splitTranslation, continuationGroups };
   root.MangaFlowTranslation = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(globalThis);

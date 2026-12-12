@@ -43,9 +43,9 @@ export class OllamaClient {
     if(lines.length>2 || lines.join('\n').length>810)throw Error('Hibrit istek sınırı aşıldı.');
     const previous=(Array.isArray(context)?context:typeof context==='string'?[context]:[]).slice(-3).map(x=>String(x).replace(/\s+/g,' ').trim()).filter(x=>x&&x.length<=400);
     const terms=Object.entries(Ctx.glossary).filter(([k])=>C.termRegex([k]).test(lines.join(' ')));
-    const prompt=(terms.length?'Use these terms: '+JSON.stringify(terms)+'\n':'')+(previous.length?'Earlier English dialogue for context only; do not translate it:\n'+previous.join('\n')+'\n\n':'')+
+    const prompt=(terms.length?'Use these terms; Turkish suffixes may be added: '+JSON.stringify(terms)+'\n':'')+(previous.length?'Earlier English dialogue for context only; do not translate it:\n'+previous.join('\n')+'\n\n':'')+
       'Translate each following English line into Turkish. Output exactly '+lines.length+' Turkish line'+(lines.length===1?'':'s'), input=lines;
-    const key=JSON.stringify(['hybrid-v4',engine.version,terms,previous,lines]);
+    const key=JSON.stringify(['hybrid-v5',engine.version,terms,previous,lines]);
     return {key,input,previous,prompt:prompt+' in the same order, with no labels or explanations:\n'+lines.join('\n')};
   }
   cachedReview(raw,engine,context){

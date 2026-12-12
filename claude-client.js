@@ -12,6 +12,7 @@ How to translate:
 - Translate idioms and slang by meaning ("I'm all ears" → "Dinliyorum", "Is it just me?" → "Bana mı öyle geliyor?", "My foot!" → "Hadi oradan!").
 - Keep each speaker's tone (rude, polite, childish, a servant to a master) and stay consistent with the previous dialogue, including sen/siz.
 - Keep character names, titles, ranks (S-rank), skill names in the glossary, and every number exactly.
+- Use each glossary entry's Turkish form; you may add Turkish suffixes to it (gölge ordusu → gölge ordusunu, Avcı → Avcı'ya).
 - Sound effects and interjections: use a short Turkish equivalent ("Hmph" → "Hıh", "Huh?" → "Ha?") or keep the sound as written.
 - A balloon may continue a sentence from another balloon: translate it so the pieces read naturally in order.
 - Do not add explanations, notes or extra dialogue.

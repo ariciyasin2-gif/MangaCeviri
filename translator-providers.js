@@ -51,11 +51,12 @@ export class OpusTranslator {
     for(const [text,plan] of plans){
       if(plan.exact)continue;
       let translated=done.get(text);
+      // Çekimli terim ("gölge ordumuz", "Kılıcı") korunmuş sayılır; parçalı çeviriye düşülmez.
       for(const [source,target] of plan.entries.sort(([a],[b])=>b.length-a.length)){
-        if(!translated.toLocaleLowerCase('tr').includes(target.toLocaleLowerCase('tr')))
+        if(!C.hasTerm(translated,target))
           translated=translated.replace(C.termRegex([source]),()=>target);
       }
-      if(plan.entries.every(([,term])=>translated.toLocaleLowerCase('tr').includes(term.toLocaleLowerCase('tr'))))
+      if(plan.entries.every(([,term])=>C.hasTerm(translated,term)))
         plan.translation=translated;
       else for(const p of plan.parts)if(p.source)retry.add(p.source);
     }

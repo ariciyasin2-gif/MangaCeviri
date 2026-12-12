@@ -1,14 +1,14 @@
 // Chrome yerleşik çeviri (Translator API) için sahte Translator global'i ile birim testleri.
 const fs=require('fs'),vm=require('vm'),path=require('path'),assert=require('assert/strict');
 const read=f=>fs.readFileSync(path.join(__dirname,'..',f),'utf8');
-const TR={'Jinwoo, stay behind me! We have 3 minutes.':'Jinwoo, arkamda kal! 3 dakikamız var.','Hey, are you okay? You look pale.':'Hey, iyi misin? Solgun görünüyorsun.','Where is Suho?':'Suho nerede?','Suho':'Suho',', stay behind me!':', arkamda kal!'};
+const TR={'Jinwoo, stay behind me! We have 3 minutes.':'Jinwoo, arkamda kal! 3 dakikamız var.','Hey, are you okay? You look pale.':'Hey, iyi misin? Solgun görünüyorsun.','Where is Suho?':'Suho nerede?','Suho':'Suho','Where is':'Nerede',', stay behind me!':', arkamda kal!'};
 // state: availability yanıtı; dropNames: bütün balonda adı düşür (terim koruma yolunu sınar); addNumber: doğrulamayı bozan çıktı.
 function mockTranslator(state,{dropNames=false,addNumber=false}={}){const calls={create:0,translate:[],destroy:0};return {calls,api:{
   async availability(o){assert.equal(o.sourceLanguage,'en');assert.equal(o.targetLanguage,'tr');return state;},
   async create(o){calls.create++;if(state!=='available')throw new DOMException('Requires a user gesture when availability is "downloading" or "downloadable".','NotAllowedError');assert.equal(o.targetLanguage,'tr');
     return {async translate(text){calls.translate.push(text);if(addNumber)return 'Bekle 99 saniye.';if(dropNames&&text.includes('Suho')&&text!=='Suho')return text.replace(/Suho/g,'').replace('Where is ?','Nerede?').trim();if(TR[text])return TR[text];return 'TR('+text+')';},destroy(){calls.destroy++;}};}}};}
 function load({translator,remoteState='unavailable',ua='Mozilla/5.0 Chrome/140.0.0.0 Safari/537.36'}){
-  const sent=[];const OPUS_RESULT=req=>({translations:req.balloons.map(b=>'opus:'+b.text),engine:null,warnings:[],metrics:{elapsedMs:1}});
+  const sent=[];const OPUS_RESULT=req=>({translations:req.balloons.map(b=>'opus çevirisi '+b.id),engine:null,warnings:[],metrics:{elapsedMs:1}});
   const ctx={URL,console,AbortController,DOMException,setTimeout,clearTimeout,TextEncoder,crypto,performance,navigator:{userAgent:ua},location:{pathname:'/manga'},indexedDB:{}};
   ctx.chrome={runtime:{id:'test',async sendMessage(m){sent.push(m);
     if(m.type==='chromeTranslator')return m.op==='availability'?{ok:true,result:remoteState}:{ok:true,result:{translations:m.request.balloons.map(b=>'uzak:'+b.text),engine:ctx.MangaFlowChrome.engineInfo(),warnings:[],metrics:{}}};
