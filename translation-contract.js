@@ -184,6 +184,26 @@
   const ACRONYMS = ["VP", "CEO", "CFO", "COO", "CTO", "HR", "PR", "TV", "ID", "ICU", "FBI", "CIA", "NYPD", "USA", "UK", "EU", "UN", "VIP", "DNA", "NPC", "HP", "MP", "EXP", "PVP", "RPG", "CCTV", "SNS", "MVP", "DM", "CPR", "GPS", "IQ", "ASAP", "MC", "PD", "PE", "DJ", "ATM", "SUV"];
   // "I" bu kelimelere OCR'da sıkça yapışır: "ALLI", "ANDI", "BUTI". Birleşik halleri İngilizce kelime değildir.
   const I_HOSTS = "all|and|but|so|if|when|what|that|because|before|after|until|where|how|why|then|now|than|could|should|would|did|was|were|had|have|wish|think|know|guess|hope|maybe|unless|since|while|once|even";
+  // Tümü büyük harfli balonda ad, küçük harfe indirilince model onu da küçük yazar ("jinwoo") veya kelime sanır.
+  // Sözlükte (english-words.js) olmayan, kökü de olmayan ve ünlem olmayan kelime ad sayılır. Liste yüklenmemişse hiçbir şey değişmez.
+  let englishWords;
+  const NOT_NAMES = new Set(("dont cant wont isnt arent wasnt werent didnt doesnt hasnt havent hadnt couldnt shouldnt wouldnt mustnt aint " +
+    "im ive youre youve youll youd hes shes theyre theyve theyll weve thats whats wheres whos lets " +
+    "ugh tsk hmph hmm hm huh geez jeez nope yep yup lemme gimme gotta gonna wanna kinda sorta dunno ya yah nah heh hehe haha ahaha ahh ohh uhh umm eh ehh aw aww ow oww whoa wow tch kuh ack argh gah bah pfft psst shh sheesh yikes oops welp").split(" "));
+  function knownWord(w) {
+    englishWords ??= typeof globalThis.MangaFlowEnglishWords === "string" ? new Set(globalThis.MangaFlowEnglishWords.split(" ")) : null;
+    if (!englishWords || NOT_NAMES.has(w) || englishWords.has(w)) return true;
+    // Uzatılmış ünlemler ("aaargh", "noooo") ve harfsiz ses taklitleri ad değildir.
+    if (/(\p{L})\1\1/u.test(w) || !/[aeiouy]/.test(w)) return true;
+    const stems = [w.replace(/'s$/, ""), w.replace(/(?:es|s|ed|d|ing|er|ers|est|ly|ness|ful|less)$/, ""), w.replace(/(?:ies|ied|ier|iest)$/, "y"), w.replace(/(\p{L})\1(?:ed|ing|er|est)$/u, "$1")];
+    return stems.some(x => x !== w && x.length >= 2 && (englishWords.has(x) || englishWords.has(x + "e")));
+  }
+  // Ad, tanımlık veya iyelikten sonra gelmez ("the necromancer" kelimedir) ve İngilizce yapım ekiyle bitmez ("shimmering", "readable").
+  const BEFORE_NOUN = /(?:^|[^\p{L}'])(?:the|a|an|this|that|these|those|my|your|his|her|our|their|its|some|any|every|each|no|another|such|which|whose|what|very|too|so|more|most|less|least|be|been|being|two|three|four|five|six|seven|eight|nine|ten|many|few|several|both|all)\s+$/iu;
+  const ENGLISH_ENDING = /(?:ing|ings|ed|tion|tions|sion|sions|ness|ment|ments|able|ible|ous|ive|ives|ity|ities|ize|ized|ise|ised|ly|ful|less|ism|ist|ists|ical|ology|graphy|ward|wards|wise)$/;
+  function titleNames(t) {
+    return t.replace(/(?<![\p{L}\p{N}])[a-z]{3,}(?![\p{L}\p{N}])/gu, (w, at) => knownWord(w) || ENGLISH_ENDING.test(w) || BEFORE_NOUN.test(t.slice(Math.max(0, at - 12), at)) ? w : w[0].toUpperCase() + w.slice(1));
+  }
   // Ends a sentence unless it is an ellipsis ("..." usually continues the same thought in manga).
   function splitSentences(text) {
     const out = []; let start = 0;
@@ -225,6 +245,7 @@
       t=t.replace(/\b(mr|mrs|ms|dr|prof|sir|lady|captain|lord|master)(\.?\s+)([a-z]{2,}(?:-[a-z]+)?)(?![a-z])/gi,
         (_,rank,sep,name)=>rank+sep+title(name));
       t=t.replace(/^([a-z]{2,}(?:[- ][a-z]{2,})?)(?=: )/i, name=>title(name));
+      t = titleNames(t);
       for (const source of Object.keys(dictionary)) {
         const escaped = source.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
         t = t.replace(new RegExp("(?<![\\p{L}\\p{N}])" + escaped + "(?![\\p{L}\\p{N}])", "giu"), source);

@@ -27,6 +27,8 @@ Google Fonts kaynak revizyonu `97b86ff6f36da243cc5de16185f9e82eebec2970`. `asset
 
 OPUS ONNX revizyonu: `ce128ea834a090aca240e4e113e7756e06cc78e0`. Ağırlıklar değiştirilmez. Yayımlanan `tokenizer.json` sözcük sırası aynı revizyondaki `vocab.json` kimlikleriyle yeniden eşleştirilir; unigram skorları korunur ve `unk_id` düzeltilir. Dönüşüm `tools/setup-assets.mjs` içinde açıktır. Oluşan dosya ayrıca sabit SHA-256 ile sınanır. Düzeltilmiş tokenizer türevinde de kaynak, atıf, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) bağlantısı ve bu değişiklik bildirimi korunmalıdır. Helsinki-NLP veya ONNX Community'nin MangaFlow'u onayladığı ima edilmez.
 
+`english-words.js`, aynı OPUS-MT tokenizer sözlüğündeki küçük harfli tam kelimelerden `tools/english-words.mjs` ile türetilmiş bir listedir (kaynak ve lisans yukarıdaki gibi, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). Tümü büyük harfli balonlarda kişi adlarını sıradan kelimelerden ayırmak için kullanılır.
+
 PP-OCR ONNX revizyonları: algılama `2ba1506c0380b8f0b03dd142459aac66d4421f6c`, tanıma `3fafbc3b5dcf93dd72add9f48368be8a3a2cd33b`. `inference.onnx` ve `inference.yml` (karakter sözlüğü) değiştirilmeden kullanılır; tam Apache-2.0 metni `licenses/PaddleOCR-Apache-2.0.txt` içindedir. PaddlePaddle'ın MangaFlow'u onayladığı ima edilmez. ONNX Runtime Web `ort.webgpu.min.mjs` (1.22.0-dev, MIT), Transformers.js'in getirdiği aynı sürümdür ve mevcut WASM dosyasını kullanır.
 
 Tam lisanslar `licenses/` içindedir. ONNX'in üçüncü taraf bildirimleri de korunur. npm geliştirme bağımlılıklarının kendi lisansları kurulan paketlerinde bulunur; hepsi eklentiye dağıtılmaz.

@@ -3,7 +3,7 @@ import './manga-fonts.js';
 import {OllamaClient} from './ollama-client.js';
 import {ClaudeClient,CLAUDE_KEY,engineFor} from './claude-client.js';
 const ENABLED_KEY = 'mangaflow.enabled';
-const CONTENT_SCRIPTS = ['translation-contract.js','chrome-translator.js','manga-fonts.js','font-matcher.js','overlay-renderer.js','hybrid-translator.js','chapter-memory.js','content-store.js','content.js'];
+const CONTENT_SCRIPTS = ['english-words.js','translation-contract.js','chrome-translator.js','manga-fonts.js','font-matcher.js','overlay-renderer.js','hybrid-translator.js','chapter-memory.js','content-store.js','content.js'];
 const PAUSED = 'MangaFlow kapalı.';
 let engineInit;
 const imageDownloads = new Map();

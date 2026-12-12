@@ -67,7 +67,7 @@ async function prepareExtension(directory) {
     return Response.json({content:[{type:'text',text:JSON.stringify({translations})}]});
   })`));
   manifest.content_scripts = [{matches: [LOCAL_SITE], run_at: 'document_idle',
-    js: ['translation-contract.js', 'chrome-translator.js', 'manga-fonts.js', 'font-matcher.js', 'overlay-renderer.js', 'hybrid-translator.js','chapter-memory.js','content-store.js', 'content.js']}];
+    js: ['english-words.js', 'translation-contract.js', 'chrome-translator.js', 'manga-fonts.js', 'font-matcher.js', 'overlay-renderer.js', 'hybrid-translator.js','chapter-memory.js','content-store.js', 'content.js']}];
   await fs.writeFile(manifestFile, JSON.stringify(manifest));
   await fs.writeFile(path.join(directory, 'offscreen.js'), fakeOffscreen);
 }

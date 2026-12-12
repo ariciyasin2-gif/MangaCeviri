@@ -8,7 +8,7 @@ async function run(){
   const files=process.argv.slice(2);
   if(!files.length)throw Error('En az bir yerel görsel seçin.');
   const scope={console};
-  for(const name of ['translation-contract','overlay-renderer','content']){
+  for(const name of ['english-words','translation-contract','overlay-renderer','content']){
     const src=await fs.readFile(path.join(root,name+'.js'),'utf8');
     vm.runInNewContext(src.replace('  start();','  globalThis.extract=lines=>dedupeBubbles(groupLines(dedupeBubbles(lines)));'),scope);
   }
