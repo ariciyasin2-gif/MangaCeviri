@@ -1,52 +1,223 @@
 (function(){
-  function countLines(text, maxChars) {
-    if (maxChars < 1) return Infinity;
-    let lines = 1;
-    let cur = 0;
-    for (const word of text.split(/\s+/).filter(Boolean)) {
-      const len = word.length;
-      if (len > maxChars) {
-        if (cur > 0) lines++;
-        lines += Math.ceil(len / maxChars) - 1;
-        cur = len % maxChars || maxChars;
-        continue;
-      }
-      if (cur === 0) cur = len;
-      else if (cur + 1 + len <= maxChars) cur += 1 + len;
-      else {
-        lines++;
-        cur = len;
-      }
+  const LINE_HEIGHT = 1.15, LETTER_SPACING = 0.005, SOFT_HYPHEN = "­";
+  // Kutu OCR kutusundan bu oranlarda taşar. Çeviri READABLE_PX'in (yazı ölçeği 1) altına düşecekse önce hecelenir, sonra kutu büyür.
+  const PAD_X = 0.06, PAD_Y = 0.12, READABLE_PX = 10;
+  const VOWELS = "aeıioöuüâîûAEIİOÖUÜÂÎÛ";
+  const isLetter = c => /[\p{L}\p{M}]/u.test(c);
+  /** Türkçe hece sınırları: ünlüden önceki tek ünsüz yeni heceyi başlatır (ka-pı, Türk-çe, sa-at). Satır sonu ve başında en az iki harf kalır. */
+  function syllableBreaks(word) {
+    const chars = [...word], breaks = [];
+    let previous = -1;
+    for (let i = 0; i < chars.length; i++) {
+      if (!VOWELS.includes(chars[i])) continue;
+      const at = i - previous > 1 ? i - 1 : i;
+      if (previous >= 0 && chars.slice(previous + 1, i).every(isLetter) && !/\p{M}/u.test(chars[at])) breaks.push(at);
+      previous = i;
     }
-    return lines;
+    const letters = (from, to) => chars.slice(from, to).filter(isLetter).length;
+    return breaks.filter(at => letters(0, at) >= 2 && letters(at) >= 2);
   }
+  /** Hece sınırlarına yumuşak tire koyar; tarayıcı tireyi yalnızca orada satır kırarsa gösterir. */
+  function hyphenate(word) {
+    const chars = [...word];
+    for (const at of syllableBreaks(word).reverse()) chars.splice(at, 0, SOFT_HYPHEN);
+    return chars.join("");
+  }
+  /** Satırın kırılmaz parçaları: kapanış noktalaması önceki kelimeyle kalır (tarayıcı "!" ve "..." önünde satır kırmaz). */
+  function units(paragraph) {
+    const out = [];
+    for (const word of paragraph.split(" ")) {
+      if (!word) continue;
+      if (out.length && /^[.,!?;:…)\]}»”’]/.test(word)) out[out.length - 1] += " " + word;
+      else out.push(word);
+    }
+    return out;
+  }
+  /** Gösterilen metin: yumuşak tireler atılır, boşluklar teklenir; elle girilen satır sonları (Shift+Enter) korunur ve sayılır. */
+  const cleanText = text => String(text ?? "").replace(/­/g, "").replace(/\r\n?/g, "\n").replace(/[ \t]+/g, " ").replace(/ ?\n ?/g, "\n").trim();
+  const withSplits = (text, split) => text.split("\n").map(p => units(p).map(u => split.has(u) ? hyphenate(u) : u).join(" ")).join("\n");
   // Metin gerçek yazı tipiyle ölçülür (karakter sayısı tahmini kalın harflerde taşıyor, "efendim..!" gibi kelimeler bölünüyordu).
+  // Kutudaki harf aralığı da eklenir; eksik ölçülen satır tarayıcıda alt satıra kayıp kutunun dışında kalıyordu.
   let measureCtx;
   function measurer(size, { weight, italic }, fontFamily) {
-    measureCtx ??= (typeof OffscreenCanvas !== "undefined" ? new OffscreenCanvas(1, 1) : document.createElement("canvas")).getContext("2d");
+    if (measureCtx === undefined) {
+      try { measureCtx = (typeof OffscreenCanvas !== "undefined" ? new OffscreenCanvas(1, 1) : document.createElement("canvas")).getContext("2d") || null; }
+      catch { measureCtx = null; }
+    }
     if (!measureCtx) return null;
-    measureCtx.font = `${italic ? 'italic' : 'normal'} ${weight} ${size}px ${fontFamily}`;
-    return (t) => measureCtx.measureText(t).width;
+    const ctx = measureCtx;
+    ctx.font = `${italic ? 'italic' : 'normal'} ${weight} ${size}px ${fontFamily}`;
+    return (t) => ctx.measureText(t).width + [...t].length * size * LETTER_SPACING;
   }
-  /** Kelimeleri genişliğe göre satırlara böler; tek başına sığmayan kelime varsa Infinity döner (o boyut kullanılmaz). */
-  function measuredLines(text, width, measure) {
-    let lines = 1, cur = 0; const space = measure(" ");
-    for (const word of text.split(/\s+/).filter(Boolean)) {
-      const w = measure(word);
-      if (w > width) return Infinity;
-      if (!cur) cur = w; else if (cur + space + w <= width) cur += space + w; else { lines++; cur = w; }
+  const approximate = size => t => [...t].length * size * (0.56 + LETTER_SPACING);
+  /**
+   * Metni tarayıcı gibi açgözlü satırlara böler; satır sayısını ve hecelenen kelimeleri döner. Satıra tek başına sığmayan kelime
+   * heceleme açıksa yazılı tireden ya da hece sınırından bölünür; değilse (veya tek hece bile sığmazsa) satır sayısı Infinity olur.
+   */
+  function breakLines(text, width, measure, hyphens) {
+    const space = measure(" "), dash = measure("-"), split = new Set();
+    let lines = 0;
+    for (const paragraph of text.split("\n")) {
+      lines++;
+      let used = 0;
+      for (const word of units(paragraph)) {
+        const gap = used ? space : 0, w = measure(word);
+        if (used + gap + w <= width) { used += gap + w; continue; }
+        if (w <= width) { lines++; used = w; continue; }
+        if (!hyphens) return {lines: Infinity, split};
+        const chars = [...word], points = syllableBreaks(word).map(at => ({at, dash}));
+        chars.forEach((c, i) => { if (c === "-" && i > 0 && i < chars.length - 1) points.push({at: i + 1, dash: 0}); });
+        points.sort((a, b) => a.at - b.at).push({at: chars.length, dash: 0});
+        // Heceler tek tek alt alta dizilmez: kelime yaklaşık her yedi harfte en çok bir tireyle bölünür.
+        let start = 0, offset = gap ? used + gap : 0, allowed = Math.max(1, Math.floor(chars.filter(isLetter).length / 7));
+        while (start < chars.length) {
+          let end = null;
+          for (const p of points) if (p.at > start && offset + measure(chars.slice(start, p.at).join("")) + p.dash <= width) end = p;
+          if (!end) {
+            if (!offset) return {lines: Infinity, split};
+            lines++; offset = 0; continue;
+          }
+          if (end.at === chars.length) { used = offset + measure(chars.slice(start).join("")); break; }
+          if (end.dash && --allowed < 0) return {lines: Infinity, split};
+          lines++; offset = 0; start = end.at;
+        }
+        split.add(word);
+      }
     }
-    return lines;
+    return {lines, split};
   }
-  function fitFontSize(boxW, boxH, text, minPx, maxPx, scale, style, fontFamily) {
-    const lo = Math.max(4, Math.round(minPx * scale));
-    const hi = Math.max(lo, Math.round(maxPx * scale));
-    for (let size = hi; size >= lo; size--) {
-      const measure = measurer(size, style, fontFamily);
-      const lines = measure ? measuredLines(text, boxW, measure) : countLines(text, Math.floor(boxW / (size * 0.56)));
-      if (lines * size * 1.15 <= boxH) return size;
+  /** Kutuya sığan en büyük yazı boyutu; hiçbir boyut sığmazsa null. */
+  function fitText(text, boxW, boxH, lo, hi, style, fontFamily, hyphens = false) {
+    if (!text || !(boxW > 0 && boxH > 0)) return null;
+    // Kelimelerin toplam genişliği satır sayısı × kutu genişliğini aşamaz: tarama bu alan sınırından başlar.
+    const unit = (measurer(100, style, fontFamily) || approximate(100))(text.replace(/\s+/g, "")) / 100;
+    let size = unit > 0 ? Math.min(hi, Math.floor(Math.sqrt(boxW * boxH / (unit * LINE_HEIGHT))) + 2) : hi;
+    for (; size >= lo; size--) {
+      const {lines, split} = breakLines(text, boxW, measurer(size, style, fontFamily) || approximate(size), hyphens);
+      if (lines * size * LINE_HEIGHT <= boxH + 0.01) return {size, split};
     }
-    return lo;
+    return null;
+  }
+  /** OCR kutusu ve kenar payı (çizim koordinatında px). */
+  function paddedBox(box, W, H) {
+    const padX = box.w * W * PAD_X, padY = box.h * H * PAD_Y;
+    return {x: box.x * W - padX, y: box.y * H - padY, w: box.w * W + padX * 2, h: box.h * H + padY * 2};
+  }
+  // İç boşluk büyük kutuda 6×3 px; küçük kutuda kenar payı kadar. Sabit 12 px küçük balonda yazı alanını OCR kutusundan daraltıyordu.
+  const insetX = w => Math.min(6, w * PAD_X / (1 + 2 * PAD_X)), insetY = h => Math.min(3, h * PAD_Y / (1 + 2 * PAD_Y));
+  /**
+   * Kutuyu merkezinden k kat büyütür: görünen görsel alanından ve komşu kutuyla arasındaki boşluğun ortasından taşmaz
+   * (iki komşu birbirine giremez), bir yanda yer yoksa öbür yana kayar. Sonuç özgün kutuyu her zaman kapsar.
+   */
+  function grow(base, k, area, obstacles) {
+    let x0 = area.x0, x1 = area.x1, y0 = area.y0, y1 = area.y1;
+    for (const o of obstacles) {
+      const gx = Math.max(o.x - base.x - base.w, base.x - o.x - o.w), gy = Math.max(o.y - base.y - base.h, base.y - o.y - o.h);
+      if (gx <= 0 && gy <= 0) continue;
+      if (gx >= gy) { if (o.x > base.x) x1 = Math.min(x1, base.x + base.w + gx / 2); else x0 = Math.max(x0, base.x - gx / 2); }
+      else if (o.y > base.y) y1 = Math.min(y1, base.y + base.h + gy / 2); else y0 = Math.max(y0, base.y - gy / 2);
+    }
+    const span = (start, size, lo, hi) => {
+      const s = Math.max(size, Math.min(size * k, hi - lo));
+      return [Math.min(Math.max(start + (size - s) / 2, lo), hi - s), s];
+    };
+    const [x, w] = span(base.x, base.w, x0, x1), [y, h] = span(base.y, base.h, y0, y1);
+    return {x, y, w, h};
+  }
+  /**
+   * Kutuları çizim koordinatında (px) yerleştirir ve yazı boyutunu seçer. Görsel kenarındaki kutu görünen alana kırpılır.
+   * Çeviri okunaklı boyutun (özgün yazı zaten küçükse onun %90'ının) altında kalırsa önce uzun kelimeler hecelenir,
+   * yetmezse kutu görünen alan içinde ve komşu balonlara girmeden adım adım büyütülür.
+   */
+  function layoutBalloons(items, area, others, {lo, hi, readable}) {
+    const clip = b => {
+      const x = Math.max(area.x0, b.x), y = Math.max(area.y0, b.y);
+      return {x, y, w: Math.min(area.x1, b.x + b.w) - x, h: Math.min(area.y1, b.y + b.h) - y};
+    };
+    const rects = others.map(box => ({box, rect: clip(paddedBox(box, area.W, area.H))})).filter(o => o.rect.w > 0 && o.rect.h > 0);
+    return items.map(({box, text, source, style, font}) => {
+      const base = clip(paddedBox(box, area.W, area.H));
+      if (!(base.w >= 1 && base.h >= 1)) return null;
+      text = cleanText(text);
+      const fit = (rect, value, hyphens, top = hi) => {
+        const px = insetX(rect.w), py = insetY(rect.h);
+        // 1 px pay: alt piksel yuvarlaması ve yumuşak tireler satırı taşırmasın.
+        const result = fitText(value, rect.w - 2 * px - 1, rect.h - 2 * py, lo, top, style, font, hyphens);
+        return result && {...rect, px, py, ...result};
+      };
+      let best = fit(base, text, false);
+      if (!best || best.size < readable) {
+        const original = source ? fit(base, cleanText(source), false) : null;
+        const target = original ? Math.min(readable, original.size * 0.9) : readable;
+        // Hecelenen metin özgün yazıdan büyük yazılmaz.
+        const cap = Math.min(hi, Math.floor(Math.max(target, original?.size ?? hi)));
+        const obstacles = rects.filter(o => o.box !== box).map(o => o.rect);
+        const choose = (rect, plain) => {
+          if (plain && plain.size >= target) return plain;
+          const split = fit(rect, text, true, cap);
+          return split && (!plain || split.size > plain.size) ? split : plain;
+        };
+        best = choose(base, best);
+        for (const k of [1.12, 1.25, 1.4]) {
+          if (best && best.size >= target) break;
+          const rect = grow(base, k, area, obstacles), next = choose(rect, fit(rect, text, false));
+          if (next && (!best || next.size > best.size)) best = next;
+        }
+        if (!best) {
+          const rect = grow(base, 1.4, area, obstacles);
+          return {...rect, px: insetX(rect.w), py: insetY(rect.h), size: lo, text};
+        }
+      }
+      const {x, y, w, h, px, py, size, split} = best;
+      return {x, y, w, h, px, py, size, text: split.size ? withSplits(text, split) : text};
+    });
+  }
+  /** Hesaplanmış object-position ("50% 50%", "10px 0px", "calc(100% - 10px) 0%"): eksen başına oran ve px kayması. */
+  function objectPosition(value) {
+    const parts = [];
+    let depth = 0, current = "";
+    for (const ch of String(value || "")) {
+      if (ch === "(") depth++;
+      else if (ch === ")") depth--;
+      if (/\s/.test(ch) && !depth) { if (current) parts.push(current); current = ""; }
+      else current += ch;
+    }
+    if (current) parts.push(current);
+    return [0, 1].map(i => {
+      let ratio = 0, px = 0, found = false;
+      for (const [, sign, number, unit] of (parts[i] || "").matchAll(/([+-]?)\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)(%|px)/gi)) {
+        const v = (sign === "-" ? -1 : 1) * parseFloat(number);
+        found = true;
+        if (unit === "%") ratio += v / 100; else px += v;
+      }
+      return found ? {ratio, px} : {ratio: 0.5, px: 0};
+    });
+  }
+  /**
+   * Görselin içerik kutusu ve resmin çizildiği alan (görünüm px). getBoundingClientRect kenarlık kutusunu verir: kenarlık ve
+   * iç boşluk atlanır, ikisi de dönüşüm/zoom ölçeğiyle (ekrandaki boyut ÷ CSS boyutu) çarpılır; object-fit/position uygulanır.
+   */
+  function imageGeometry(rect, cs, img) {
+    const num = v => parseFloat(v) || 0;
+    const left = num(cs.borderLeftWidth) + num(cs.paddingLeft), right = num(cs.borderRightWidth) + num(cs.paddingRight);
+    const top = num(cs.borderTopWidth) + num(cs.paddingTop), bottom = num(cs.borderBottomWidth) + num(cs.paddingBottom);
+    const borderBox = cs.boxSizing === "border-box";
+    const cssW = parseFloat(cs.width) + (borderBox ? 0 : left + right), cssH = parseFloat(cs.height) + (borderBox ? 0 : top + bottom);
+    const sx = cssW > 0 ? rect.width / cssW : 1, sy = cssH > 0 ? rect.height / cssH : 1;
+    const width = Math.max(0, rect.width - (left + right) * sx), height = Math.max(0, rect.height - (top + bottom) * sy);
+    const g = {left: rect.left + left * sx, top: rect.top + top * sy, width, height, W: width, H: height, ox: 0, oy: 0};
+    const nw = img.naturalWidth, nh = img.naturalHeight, fit = cs.objectFit;
+    if (nw > 0 && nh > 0 && width > 0 && height > 0 && ["contain", "cover", "scale-down", "none"].includes(fit)) {
+      // Ölçek CSS biriminde bulunur (none: doğal boyut), sonra ekran ölçeğine taşınır.
+      const cw = width / sx, ch = height / sy, contain = Math.min(cw / nw, ch / nh);
+      const scale = fit === "cover" ? Math.max(cw / nw, ch / nh) : fit === "none" ? 1 : fit === "scale-down" ? Math.min(1, contain) : contain;
+      g.W = nw * scale * sx;
+      g.H = nh * scale * sy;
+      const [px, py] = objectPosition(cs.objectPosition);
+      g.ox = (width - g.W) * px.ratio + px.px * sx;
+      g.oy = (height - g.H) * py.ratio + py.px * sy;
+    }
+    return g;
   }
   /** sRGB bileşeninden (0–255) göreli parlaklık (WCAG). */
   function channel(v) { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }
@@ -321,6 +492,8 @@
     overlayFont = '';
     loadingFonts = new Set();
     matchTextColor = true;
+    // Gözlenen ata öğeler ve onları izleyen katman sayısı.
+    watched = new Map();
     onEdit;
     onWindow = () => this.schedule();
     constructor(options = {}) {
@@ -340,7 +513,10 @@
         this.schedule();
       }, { rootMargin: "300px 0px" }) : void 0;
       window.addEventListener("resize", this.onWindow, { passive: true });
-      window.addEventListener("scroll", this.onWindow, { passive: true });
+      // Yakalama aşaması: okuyucunun kendi kaydırma kabı (overflow: auto div) kaydığında da kutular taşınır.
+      window.addEventListener("scroll", this.onWindow, { passive: true, capture: true });
+      // Kaydırmalı okuyucularda sayfa transform geçişiyle yer değiştirir (boyut değişmez, kaydırma olmaz).
+      window.addEventListener("transitionend", this.onWindow, true);
       window.visualViewport?.addEventListener("resize", this.onWindow);
     }
     get layerCount() {
@@ -404,6 +580,8 @@
       const edits = new Map((old?.bubbles || []).filter((b) => b.edited).map((b) => [b.id, b.tr]));
       if (edits.size) bubbles = bubbles.map((b) => edits.has(b.id) ? { ...b, tr: edits.get(b.id), edited: true, issue: null } : b);
       this.remove(img);
+      // Çevirisi olmayan balonlar (künye, sırası gelmemiş) çizilmez; büyüyen kutular yine de onların üstüne taşmaz.
+      const others = bubbles.map((b) => b.box).filter((box) => box?.w > 0 && box?.h > 0);
       bubbles = bubbles.filter((b) => typeof b.tr === "string" && b.tr);
       if (bubbles.length === 0 || !img.isConnected) return;
       const el = document.createElement("div");
@@ -411,6 +589,8 @@
       guard(el);
       el.style.position = "absolute";
       el.style.overflow = "hidden";
+      // "all: initial" tıklamayı açıyordu: katman görselin tamamını örtüp sayfa çevirme tıklamasını ve sağ tık menüsünü yutuyordu.
+      el.style.setProperty("pointer-events", "none", "important");
       const spans = bubbles.map((b, index) => {
         const d = document.createElement("div");
         d.style.all = "initial";   // Sitenin CSS'i (div kuralları, yazı tipi, kenarlık) kutuları bozmasın.
@@ -421,23 +601,28 @@
           alignItems: "center",
           justifyContent: "center",
           textAlign: "center",
-          padding: "3px 6px",
           background: /^linear-gradient\((?:90|180)deg, #[\da-f]{6}, #[\da-f]{6}\)$/i.test(b.background || "") ? b.background : snap(b.bg),
           color: b.fg ?? "#111111",
           fontFamily: FONT,
-          lineHeight: "1.15",
-          letterSpacing: "0.005em",
           overflow: "hidden",
           pointerEvents: "auto",
           cursor: "text",
           transition: "box-shadow .15s ease"
         });
+        // Metin yine de taşarsa baş tarafı görünsün; ortalanmış taşma ilk satırı da keserdi.
+        d.style.alignItems = "safe center";
+        d.style.justifyContent = "safe center";
+        d.style.setProperty("line-height", String(LINE_HEIGHT), "important");
+        d.style.setProperty("letter-spacing", `${LETTER_SPACING}em`, "important");
         guard(d);
         d.lang = "tr";
         d.title = b.text + " (çift tıklayarak düzelt)";
         const t = document.createElement("span");
         t.style.all = "initial";
-        Object.assign(t.style, { display: "block", font: "inherit", color: "inherit", lineHeight: "inherit", letterSpacing: "inherit", textAlign: "center", overflowWrap: "break-word", hyphens: "manual", textWrap: "balance", outline: "none", whiteSpace: "pre-wrap" });
+        Object.assign(t.style, { display: "block", color: "inherit", textAlign: "center", hyphens: "manual", textWrap: "balance", outline: "none", whiteSpace: "pre-wrap" });
+        // Esnek kutu öğesi en uzun kelimeden dar olamıyordu (min-width: auto): uzun kelime kutunun iki yanından kesiliyordu.
+        // Sitenin span kuralları da yazı boyutunu ve satırı bozmasın.
+        for (const [k, v] of [["font", "inherit"], ["letter-spacing", "inherit"], ["min-width", "0"], ["max-width", "100%"], ["margin", "0"], ["padding", "0"], ["overflow-wrap", "anywhere"]]) t.style.setProperty(k, v, "important");
         t.textContent = b.tr;
         d.appendChild(t);
         // Düşük güvenli OCR veya şüpheli çeviri (sayı/ad farklı): kesikli çerçeve yerine köşede küçük turuncu nokta.
@@ -451,16 +636,55 @@
         return d;
       });
       this.host.appendChild(el);
-      const layer = { img, el, bubbles, spans, lastW: -1, lastH: -1 };
+      const layer = { img, el, bubbles, spans, others, boxes: [], lastW: -1, lastH: -1, ...this.ancestry(img) };
       this.layers.set(img, layer);
       this.ro?.observe(img);
+      for (const node of layer.ancestors) {
+        const n = this.watched.get(node) || 0;
+        if (!n) this.ro?.observe(node);
+        this.watched.set(node, n + 1);
+      }
       this.io?.observe(img);
       this.position(layer);
+    }
+    /**
+     * Görselin ataları izlenir: üstteki içerik büyüyünce ya da kaydırma çubuğu çıkınca görsel, kendi boyutu değişmeden kayar.
+     * Görseli kırpan kaplar (overflow ≠ visible) ayrıca tutulur; katman onların dışına (site başlığı vb. üstüne) taşmaz.
+     */
+    ancestry(img) {
+      const ancestors = [], clippers = [], own = getComputedStyle(img).position;
+      let skip = own === "absolute", done = own === "fixed";
+      for (let node = img.parentElement; node; node = node.parentElement) {
+        ancestors.push(node);
+        if (done || node === document.body || node === document.documentElement) continue;
+        const cs = getComputedStyle(node), x = cs.overflowX !== "visible", y = cs.overflowY !== "visible";
+        // Mutlak konumlu öğeyi yalnızca kapsayıcı bloğu ve onun ataları kırpar.
+        if (skip && (cs.position !== "static" || cs.transform !== "none")) skip = false;
+        if (!skip && (x || y)) clippers.push({node, x, y});
+        if (cs.position === "fixed") done = true;
+        else if (cs.position === "absolute") skip = true;
+      }
+      return {ancestors, clippers};
+    }
+    /** Katmanı kırpan kapların görünen alanına sınırlar. */
+    clip(l, g) {
+      let x0 = -Infinity, y0 = -Infinity, x1 = Infinity, y1 = Infinity;
+      for (const {node, x, y} of l.clippers) {
+        if (!node.isConnected) continue;
+        const q = node.getBoundingClientRect(), left = q.left + node.clientLeft, top = q.top + node.clientTop;
+        if (x) { x0 = Math.max(x0, left); x1 = Math.min(x1, left + node.clientWidth); }
+        if (y) { y0 = Math.max(y0, top); y1 = Math.min(y1, top + node.clientHeight); }
+      }
+      const inset = [y0 - g.top, g.left + g.width - x1, g.top + g.height - y1, x0 - g.left].map((v) => Math.max(0, v));
+      if (inset.some((v) => v > 0)) l.el.style.setProperty("clip-path", `inset(${inset.map((v) => `${v}px`).join(" ")})`, "important");
+      else l.el.style.removeProperty("clip-path");
     }
     /** Kutunun içinde düzenleme: Enter kaydeder, Esc vazgeçer, Shift+Enter yeni satır. Tuşlar siteye (sayfa kısayolları) gitmez. */
     edit(d, t, b, img, index) {
       if (d.dataset.editing) return;
-      const before = t.textContent;
+      // Düzenlenen metin yumuşak tiresiz özgün çeviridir.
+      const before = b.tr;
+      t.textContent = before;
       d.dataset.editing = "1";
       d.style.boxShadow = d.dataset.glow + ", 0 0 0 2px #8b5cf6";
       t.contentEditable = "plaintext-only";
@@ -471,7 +695,7 @@
         t.removeEventListener("keydown", key, true); t.removeEventListener("blur", blur);
         for (const k of ["keyup", "keypress", "input"]) t.removeEventListener(k, stop, true);
         t.contentEditable = "false"; delete d.dataset.editing; d.style.boxShadow = d.dataset.glow;
-        const text = t.textContent.trim();
+        const text = t.textContent.replace(/­/g, "").trim();
         if (save && text) {
           if (text !== before) {
             b.edited = true;
@@ -495,6 +719,11 @@
       l.el.remove();
       this.layers.delete(img);
       this.ro?.unobserve(img);
+      for (const node of l.ancestors) {
+        const n = (this.watched.get(node) || 1) - 1;
+        if (n) this.watched.set(node, n);
+        else { this.watched.delete(node); this.ro?.unobserve(node); }
+      }
       this.io?.unobserve(img);
       this.visible.delete(img);
     }
@@ -507,7 +736,8 @@
       this.ro?.disconnect();
       this.io?.disconnect();
       window.removeEventListener("resize", this.onWindow);
-      window.removeEventListener("scroll", this.onWindow);
+      window.removeEventListener("scroll", this.onWindow, true);
+      window.removeEventListener("transitionend", this.onWindow, true);
       window.visualViewport?.removeEventListener("resize", this.onWindow);
       this.host.remove();
     }
@@ -516,7 +746,7 @@
       this.raf = requestAnimationFrame(() => {
         this.raf = 0;
         if (this.showOriginal) return;
-        const vh = window.innerHeight;
+        const vh = window.innerHeight, origin = this.origin();
         const candidates = this.io ? [...this.visible] : [...this.layers.keys()];
         for (const img of candidates) {
           const l = this.layers.get(img);
@@ -527,44 +757,71 @@
           }
           const r = img.getBoundingClientRect();
           if (r.bottom <= 0 || r.top >= vh) continue;
-          this.position(l, r);
+          this.position(l, r, origin);
         }
       });
     }
-    position(l, r = l.img.getBoundingClientRect()) {
-      let W=r.width,H=r.height;let ox=0,oy=0;const cs=getComputedStyle(l.img);const nw=l.img.naturalWidth,nh=l.img.naturalHeight;
-      if(['contain','cover','scale-down','none'].includes(cs.objectFit)){let scale=cs.objectFit==='cover'?Math.max(W/nw,H/nh):Math.min(W/nw,H/nh);if(cs.objectFit==='none')scale=1;if(cs.objectFit==='scale-down')scale=Math.min(1,scale);W=nw*scale;H=nh*scale;const pos=cs.objectPosition.split(' ');const frac=v=>v?.endsWith('%')?parseFloat(v)/100:0.5;ox=(r.width-W)*frac(pos[0]);oy=(r.height-H)*frac(pos[1]);}
-
-      l.el.style.left = `${r.left + window.scrollX}px`;
-      l.el.style.top = `${r.top + window.scrollY}px`;
-      if (W === l.lastW && H === l.lastH) return;
-      l.lastW = W;
-      l.lastH = H;
-      l.el.style.width = `${r.width}px`;
-      l.el.style.height = `${r.height}px`;
-      l.bubbles.forEach((b, i) => {
-        const d = l.spans[i];
-        if (!d) return;
-        const padX = b.box.w * W * 0.06;
-        const padY = b.box.h * H * 0.12;
-        const w = b.box.w * W + padX * 2;
-        const h = b.box.h * H + padY * 2;
-        d.style.left = `${ox + b.box.x * W - padX}px`;
-        d.style.top = `${oy + b.box.y * H - padY}px`;
-        d.style.width = `${w}px`;
-        d.style.height = `${h}px`;
+    /** Katman kökünün görünümdeki yeri: <html> konumlandırılmış ve kenar boşluklu olsa da kutular görselle hizalı kalır. */
+    origin() {
+      if (this.host.style.display === "none") return {left: -window.scrollX, top: -window.scrollY};
+      const r = this.host.getBoundingClientRect();
+      return {left: r.left, top: r.top};
+    }
+    position(l, r = l.img.getBoundingClientRect(), origin = this.origin()) {
+      const g = imageGeometry(r, getComputedStyle(l.img), l.img), frame = l.el.style;
+      frame.left = `${g.left - origin.left}px`;
+      frame.top = `${g.top - origin.top}px`;
+      frame.width = `${g.width}px`;
+      frame.height = `${g.height}px`;
+      this.clip(l, g);
+      // Kutular yalnızca görünen çizim alanı değişince yeniden dizilir. Çizim yalnızca kaydıysa (object-fit: contain ve kap
+      // genişledi/kısaldı) boyut aynı kalır ama kutular yine taşınır; önceden bu durumda eski yerinde kalıyorlardı.
+      const area = {W: g.W, H: g.H, x0: Math.max(0, -g.ox), y0: Math.max(0, -g.oy), x1: Math.min(g.W, g.width - g.ox), y1: Math.min(g.H, g.height - g.oy)};
+      const key = [area.x0, area.y0, area.x1, area.y1].map((v) => v.toFixed(1)).join();
+      if (g.W !== l.lastW || g.H !== l.lastH || key !== l.lastArea) {
+        l.lastW = g.W;
+        l.lastH = g.H;
+        l.lastArea = key;
+        l.lastOffset = "";
+        this.layout(l, area);
+      }
+      const offset = `${g.ox},${g.oy}`;
+      if (offset === l.lastOffset) return;
+      l.lastOffset = offset;
+      l.boxes.forEach((box, i) => {
+        if (!box || !l.spans[i]) return;
+        l.spans[i].style.left = `${g.ox + box.x}px`;
+        l.spans[i].style.top = `${g.oy + box.y}px`;
+      });
+    }
+    layout(l, area) {
+      const scale = this.fontScale, lo = Math.max(4, Math.round(4 * scale)), hi = Math.max(lo, Math.round(40 * scale));
+      const fonts = l.bubbles.map((b) => {
         const {stack, bundled} = this.fontFor(b);
         const estimated = this.matchTextStyle && b.textStyle ? b.textStyle : DEFAULT_TEXT_STYLE;
-        const style = bundled ? {weight: 400, italic: !bundled.slanted && estimated.italic} : estimated;
-        const size = fitFontSize(w - 12, h - 6, b.tr, 4, 40, this.fontScale, style, stack), bg = snap(b.bg);
+        return {stack, style: bundled ? {weight: 400, italic: !bundled.slanted && estimated.italic} : estimated};
+      });
+      l.boxes = layoutBalloons(l.bubbles.map((b, i) => ({box: b.box, text: b.tr, source: b.text, style: fonts[i].style, font: fonts[i].stack})),
+        area, l.others, {lo, hi, readable: Math.max(lo, Math.round(READABLE_PX * scale))});
+      l.bubbles.forEach((b, i) => {
+        const d = l.spans[i], box = l.boxes[i];
+        if (!d) return;
+        // Tamamen kırpılmış (object-fit: cover dışında kalan) balon gösterilmez.
+        d.style.display = box ? "flex" : "none";
+        if (!box) return;
+        const {w, h, size} = box, {stack, style} = fonts[i], bg = snap(b.bg);
+        d.style.width = `${w}px`;
+        d.style.height = `${h}px`;
+        d.style.setProperty("padding", `${box.py}px ${box.px}px`, "important");
         d.style.setProperty("font-family", stack, "important");
         d.style.setProperty("font-weight", String(style.weight), "important");
         d.style.setProperty("font-style", style.italic ? "italic" : "normal", "important");
-        d.style.fontSize = `${size}px`;
+        d.style.setProperty("font-size", `${size}px`, "important");
+        const text = d.firstElementChild;
+        if (!d.dataset.editing && text.textContent !== box.text) text.textContent = box.text;
         const ink = this.matchTextColor ? b.inkColors : null;
         const fill = toRGB(ink?.fill) ? ink.fill : b.fg ?? "#111111";
         const outline = toRGB(ink?.outline) ? ink.outline : null;
-        const text = d.firstElementChild;
         d.style.setProperty("color", fill, "important");
         if (outline) {
           const radius = Math.max(1, Math.min(2.5, size * 0.075));
@@ -583,5 +840,5 @@
     }
   }
 
- globalThis.MangaFlowOverlay={OverlayRenderer,HOST_ID,balloonColors,luminance,estimateTextStyle,estimateInkColors};
+ globalThis.MangaFlowOverlay={OverlayRenderer,HOST_ID,balloonColors,luminance,estimateTextStyle,estimateInkColors,layoutBalloons,imageGeometry,hyphenate};
 })();
