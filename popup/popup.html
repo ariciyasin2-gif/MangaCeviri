@@ -110,11 +110,14 @@
         <label class="field">Çeviri motoru
           <select id="translationMode">
             <option value="opus">OPUS-MT (önerilen)</option>
+            <option value="hybrid">Hibrit · OPUS-MT + TranslateGemma</option>
             <option value="chrome">Chrome çevirisi (alternatif)</option>
             <option value="claude">Claude (kendi API anahtarınla)</option>
             <option value="ollama">TranslateGemma 4B (deneysel)</option>
           </select>
         </label>
+        <p id="hybridNote" class="note info" hidden>Sık kullanılan kalıplar anında çevrilir. Diğer replikler için önce OPUS-MT sonucu görünür. Seçilen replikler, gerektiğinde önceki bir İngilizce balonla birlikte yerel TranslateGemma’ya gönderilir. Claude kullanılmaz. Belleği korumak için modeller sırayla yüklenebilir.</p>
+        <p class="note" id="hybridStats" hidden aria-live="polite"></p>
         <button id="prepareChrome" class="btn soft block">Chrome çevirisini hazırla</button>
         <p id="chromeNote" class="note info" aria-live="polite">Chrome yerleşik çeviri kontrol ediliyor. Çeviri bu bilgisayarda yapılır; konuşma metni çeviri sunucusuna gönderilmez. İngilizce→Türkçe dil paketini ilk kullanımda Chrome indirir.</p>
         <div id="claudeBox" class="claude" hidden>
@@ -134,9 +137,35 @@
       </section>
 
       <details class="card fold">
+        <summary><span>Bölüm hafızası</span></summary>
+        <div class="fold-body">
+          <label class="toggle"><span>Önceki konuşmaları kullan<small>Claude API için geçerlidir. Hibrit mod gerektiğinde bir önceki İngilizce balonu yerel olarak kullanır.</small></span><input type="checkbox" class="switch" id="chapterMemory"></label>
+          <p class="note info">Açıkken önceki İngilizce ve Türkçe konuşmalar Claude’a gönderilir. Bu, API ücretini artırabilir. Bölüm değişince geçmiş sıfırlanır.</p>
+          <label class="field">Hafıza derinliği
+            <select id="memoryDepth">
+              <option value="3">Ekonomik · 3 balon</option>
+              <option value="6">Dengeli · 6 balon</option>
+              <option value="12">Geniş · 12 balon</option>
+            </select>
+          </label>
+          <p class="note" id="memoryNote"></p>
+          <details class="sub-fold" id="memoryView">
+            <summary>Hafızayı görüntüle</summary>
+            <div id="memoryPairs" style="overflow-wrap:anywhere;max-height:160px;overflow:auto"></div>
+          </details>
+          <button class="btn soft block" id="clearChapter">Bölüm hafızasını temizle</button>
+        </div>
+      </details>
+
+      <details class="card fold">
         <summary><span>İsimler ve terimler</span></summary>
         <div class="fold-body">
-          <label class="field">Sözlük — her satırda kaynak = hedef<textarea id="glossary" rows="4" placeholder="Sung Jinwoo = Sung Jinwoo&#10;Suho = Suho&#10;shadow army = gölge ordusu"></textarea></label>
+          <p id="seriesName" class="note info" style="overflow-wrap:anywhere"></p>
+          <label class="field">Bu seriye özel sözlük<textarea id="seriesGlossary" rows="3" placeholder="Jinwoo = Jinwoo&#10;Shadow Monarch = Gölge Hükümdarı"></textarea></label>
+          <p class="note">Her satıra bir isim veya terim yazın. Seriye özel kayıtlar genel sözlüğe göre önceliklidir. Boş kaydederseniz bu serinin sözlüğü silinir. Değişiklik yeni çeviri başlatabilir ve Claude kullanıyorsanız ücret oluşabilir.</p>
+          <button id="saveSeries" class="btn soft block">Seri sözlüğünü kaydet</button>
+          <p id="seriesNote" class="note" role="status"></p>
+          <label class="field">Genel sözlük · kaynak = hedef<textarea id="glossary" rows="4" placeholder="Sung Jinwoo = Sung Jinwoo&#10;Suho = Suho&#10;shadow army = gölge ordusu"></textarea></label>
           <button id="saveTranslationContext" class="btn soft block">Sözlüğü kaydet</button>
         </div>
       </details>

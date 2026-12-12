@@ -40,13 +40,37 @@ tw?.terminate();for(const p of pending.values())p.reject(new DOMException('İpta
 chrome.runtime.onMessage.addListener((m,s,reply)=>{if(m.target!=='engine')return false;
 if(m.op==='state'){reply({ok:true,result:state});return false;}
 if(m.op==='cancel'){jobs.get(m.requestId)?.abort();reply({ok:true});return false;}
-if(!['ocr','warmupOcr','warmup','translate','describe'].includes(m.op)){reply({ok:false,error:'Bilinmeyen motor işlemi'});return false;}
+if(!['ocr','warmupOcr','warmup','translate','describe','hybridReview'].includes(m.op)){reply({ok:false,error:'Bilinmeyen motor işlemi'});return false;}
 if(waiting>=8){reply({ok:false,busy:true,error:'Motor kuyruğu dolu; daha sonra yeniden deneyin'});return false;}
 const controller=new AbortController(),signal=controller.signal,id=m.requestId||crypto.randomUUID();jobs.set(id,controller);waiting++;const lane=m.op==='ocr'||m.op==='warmupOcr'?'ocr':'tr';
 lanes[lane]=lanes[lane].catch(()=>{}).then(async()=>{let abort,deadline,timedOut=false,job=0;try{if(signal.aborted)throw new DOMException('İptal edildi','AbortError');if(lane==='tr'){activeId=id;clearTimeout(idle);}
 abort=()=>{if(lane==='ocr'){if(timedOut)cancelPaddle();}else cancelTranslation(id,timedOut,job);state='İşlem iptal edildi';};signal.addEventListener('abort',abort,{once:true});
 deadline=setTimeout(()=>{timedOut=true;controller.abort();},m.op==='ocr'?300000:m.op==='describe'?60000:180000);
 let result;if(m.op==='ocr')result=await recognizePaddle(m.data,signal,s=>state=s);else if(m.op==='warmupOcr'){await interrupted(warmupPaddle(s=>state=s),signal);result=true;}
+else if(m.op==='hybridReview'){
+  // Belleği boşaltmadan önce başka bir sayfada üretilmiş yerel sonucu dene.
+  const call=async operation=>{
+    const r=await interrupted(chrome.runtime.sendMessage({type:'hybridRpc',operation,requestId:id,
+      request:m.request,expected:m.expected,context:m.context,options:m.options}),signal);
+    if(!r?.ok)throw Error(r?.error||'Hibrit inceleme yapılamadı.');
+    return r.result;
+  };
+  const cancel=()=>void chrome.runtime.sendMessage({type:'hybridCancel',requestId:id}).catch(()=>{});
+  signal.addEventListener('abort',cancel,{once:true});
+  try {
+    if ((navigator.deviceMemory||4)<=8 && tw && !pending.size) {
+      result=await call('cachedReview');
+      signal.throwIfAborted();
+      if(!result){
+        tw.terminate();
+        tw=null;
+        state='Hibrit inceleme için OPUS belleği boşaltıldı';
+      }
+    }
+    result??=await call('refine');
+    state='Hibrit inceleme tamamlandı';
+  } finally {signal.removeEventListener('abort',cancel);}
+}
 else{if(!tw)spawn();result=await interrupted(new Promise((resolve,reject)=>{job=++seq;pending.set(job,{resolve,reject,requestId:id});tw.postMessage({id:job,op:m.op,request:m.request,options:m.options,expected:m.expected});}),signal);}
 if(signal.aborted)throw new DOMException('İptal edildi','AbortError');reply({ok:true,result});
 }catch(e){reply({ok:false,error:timedOut?'İşlem zaman aşımına uğradı; çalışan motor durduruldu.':(m.op==='ocr'?'OCR: ':'')+(e.message||String(e))});}

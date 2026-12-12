@@ -58,8 +58,9 @@ await test('Aşamalı çeviri: ilk 2 balon önce gösterilir, kısmi sonuç tam 
 const texts=['HELLO THERE.','WHO ARE YOU?','I AM A HUNTER.','GO AWAY NOW.','NEVER EVER.','FINE THEN.','GOOD BYE.'];
 const lines=texts.map((t,i)=>({text:t,confidence:95,box:{x:100,y:20+i*110,w:200,h:30}}));
 const engine={id:'opus',model:'test',version:'test'},cache=new Cache('progressive-'+Date.now()),calls=[];let fail=false;
+let warmups=0;
 const translator={describe:async()=>({engine,warnings:[]}),translate:async request=>{calls.push(request);if(fail&&calls.length===2)throw Error('ağ koptu');return {translations:request.balloons.map(b=>'TR '+b.text),engine,warnings:[],metrics:{}};}};
-const pipeline=new Pipeline({ocr:{version:'test',recognize:async()=>({width:800,height:800,lines})},translator,cache,settings:{glossary:{}}});
+const pipeline=new Pipeline({ocr:{version:'test',recognize:async()=>({width:800,height:800,lines})},translator,cache,warmup:()=>warmups++,settings:{glossary:{}}});
 const img={src:'https://example.test/long.png',naturalWidth:800,naturalHeight:800};
 // 1) Ara parçada hata: ilk parça gösterilir, tam yanıt önbelleğe girmez.
 fail=true;const partials0=[];await assert.rejects(pipeline.process(img,new AbortController().signal,r=>partials0.push(r)));
@@ -70,7 +71,7 @@ assert.deepEqual(calls.map(c=>c.balloons.length),[5]);assert.deepEqual(partials,
 assert.equal(calls[0].balloons[0].text,'I am a hunter.');
 assert.equal(result.length,7);assert.ok(result.every(b=>b.tr.startsWith('TR ')));
 // 3) Tam yanıt önbellekte: çeviri çağrısı ve kısmi geri çağırma yok.
-calls.length=0;const again=[];await pipeline.process(img,new AbortController().signal,r=>again.push(r));assert.equal(calls.length,0);assert.equal(again.length,0);
+calls.length=0;const again=[];await pipeline.process(img,new AbortController().signal,r=>again.push(r));assert.equal(calls.length,0);assert.equal(again.length,0);assert.equal(warmups,1);
 // 4) İptal: ilk parça sonrası iptal edilen iş kalan parçaları çevirmez.
 const cache2=new Cache('progressive-cancel-'+Date.now()),ac=new AbortController();calls.length=0;
 const p2=new Pipeline({ocr:{version:'test',recognize:async()=>({width:800,height:800,lines})},translator,cache:cache2,settings:{glossary:{}}});

@@ -1,3 +1,63 @@
+# MangaFlow 0.4.9
+
+## Hibrit modda hız ve anlam
+
+- Önce OCR ve çeviri önbelleği kontrol edilir. Tam isabette PaddleOCR ve OPUS işçisi açılmaz. Yeni görsellerde OCR başlarken çeviri modeli paralel hazırlanır.
+- Hibrit mod 16 yaygın repliği ve 11 fiil kalıbını tam eşleşmede yerel olarak çevirir. Özel sözlükle çakışan, zaman bilgisi, özel ad veya olumsuzluk eklenen örnekler kalıp yoluna girmez. Kalıpların bağlama uymadığı durumlarda seri sözlüğünü kullanın.
+- Uzun görselde OPUS sonuçları altışarlı gruplarla gösterilir. Önce görselin tüm ilk çevirileri tamamlanır, ardından seçilen replikler TranslateGemma'ya gönderilir. Aynı görselde her incelemeden sonra OPUS'un yeniden yüklenmesi önlenir.
+- Tekrarlanan replikler ve incelemeler sekmede ayrı ayrı en fazla 256 kayıtla tutulur. Model sürümü, ilgili sözlük ve kullanılan önceki konuşma hesaba katılır. İki hedef satırı ile bir bağlam ve bir hedef satırının karışmasına yol açan önbellek hatası düzeltildi.
+- Bellek sınırlıysa Gemma üretiminden önce OPUS bırakılır. Daha önce üretilen inceleme yanıtı varsa önce yerel sonuç aranır. Soğuk Gemma çağrısı ve sonraki OPUS yüklemesi hâlâ bekletebilir. Eklentinin motor ayarı otomatik değişmez.
+
+## Yerel ölçümler
+
+0.4.8 ile aynı 16 örnek replikte hazırlık dahil 44,8 sn yerine 0.4.9 denemelerinde 18,6 ve 13,4 sn ölçüldü. Son çalıştırmada 15 replik OPUS ile çevrildi. Bir replik tam kalıpla çözüldü ve Gemma üretimi gerekmedi. Bu sonuç bütün manga bölümlerine genellenemez.
+
+Gerçek PaddleOCR ve yerel çeviri motorlarıyla, oluşturulan iki balonlu test görseli 8,4 sn içinde tamamlandı. Model belgesi kapatılıp sayfa yenilendiğinde önbellek 0,20 sn sürdü. Ayrı bir görselde “I left it with him yesterday.” repliği için OPUS önizlemesi 10,4 sn, Gemma düzeltmesi 32,9 sn ve tekrar açılış 0,54 sn sürdü. Çıktı “Dün onu ona bıraktım.” oldu. Canlı manga sitesinde uzun süreli okuma testi yapılmadı.
+
+## Geliştirici notu
+
+Kaynak klasöründe `npm test`, `npm run test:browser`, `npm run test:ui` ve `npm run test:toggle` çalıştırılır. Gerçek yerel model testleri için PowerShell'de `$env:MANGAFLOW_TEST_OLLAMA='1'` ayarını yapın. `node tools/compare-hybrid.cjs hybrid` metinleri, `node tools/compare-hybrid.cjs reader` kalıp yolunu, `node tools/compare-hybrid.cjs reader review` gerçek Gemma düzeltmesini ve önbelleği sınar.
+
+# MangaFlow 0.4.8
+
+## Hibrit çeviri
+
+**Çeviri motoru → Hibrit · OPUS-MT + TranslateGemma** seçeneğini açın ve yerel bağlantı iznini verin. Ollama açık ve `translategemma:4b` yüklü olmalı. Mevcut motor seçimi otomatik değişmez. Ollama yalnızca yerel adresten çağrılır. Claude ve ücretli API kullanılmaz.
+
+- OPUS önce çeviriyi gösterir. Altılı grupta en fazla iki replik seçilir. Kısa veya açık replikler genellikle OPUS'ta kalır. Seçim kuralları zamirler, kip yapıları, koşullu cümleler, uzunluk ve doğrulama hatalarını dikkate alır.
+- Tek bir zamirli hedefte, uygunsa önceki bir İngilizce replik yerel bağlam olarak eklenir. Yalnızca hedef satırı gösterilir. Önceki bölümden, gelecek sayfadan veya Claude geçmişinden veri alınmaz. Claude'un 3/6/12 balon ayarı ayrıdır.
+- Satır sayısı, eksik veya ek sayı, sözlük, isim ve biçim denetimleri yapılır. Geçersiz öneri OPUS'un geçerli çevirisinin üstüne yazılmaz. Bağlantı hatasında otomatik geri dönüş yalnızca ilgili seçenek açıksa yapılır. Denetimler anlam doğruluğunu garanti etmez.
+- Belleği sınırlı tarayıcılarda modeller sırayla kullanılır. OPUS işçisi Gemma incelemesinden önce bırakılır. Gemma isteğinden sonra modelin bellekten çıkarılması istenir. Bu yüzden sonraki OPUS isteği yeniden yükleme gerektirebilir. Yeni satırlarda bekleme olabilir. Çeviri önbelleği iki model sürümünü, seçim kuralı sürümünü, sözlüğü ve mevcut bağlamı hesaba katar.
+- Eklentinin açılır menüsünde son görseldeki OPUS, inceleme ve güncelleme sayıları gösterilir. Sayılar birleştirilen konuşma gruplarını esas alır.
+
+## Yerel testler
+
+16 özgün İngilizce örnek replik, dört grup halinde Chromium'da sınandı. Her mod ayrı çalıştırıldı. İlk hazırlık dahil yaklaşık süreler OPUS 14,6 sn, hibrit 44,8 sn, TranslateGemma 44,4 sn. Bunlar tek çalıştırma ölçümleridir. Başlatma sonrası 16 replik için sırasıyla 5,7 / 36,8 / 44,1 sn ölçüldü. Gemma modelinin ilk yüklemesi çeviri süresine dahildir. Bu küçük örneklem genel kalite veya hız üstünlüğü göstermez.
+
+Gerçek PaddleOCR ve yerel modellerle oluşturulmuş iki balonlu test görselinde OPUS önizlemesi 14,8 sn, son görünüm 41,6 sn, sayfa yenilendiğinde önbellek 0,65 sn sürdü. “I left it with him.” için “Onu da bıraktım.” yerine “Ben onu ona bıraktım.” geldi. Alıcı bilgisi korundu. Cümle hâlâ daha doğal ifade edilebilir. Canlı bir manga bölümü ve uzun süreli okuma sınanmadı.
+
+## Geliştirici notları
+
+`hybrid-translator.js` seçim ve çıktı denetimlerini yürütür. `content.js` ilk çeviriyi gösterir ve bağlamı sağlar. `offscreen.js` çeviri kuyruğunu yönetir. `service-worker.js` izinleri kontrol eder, `ollama-client.js` yerel üretimi ve kısa süreli tekrar kullanımını yönetir.
+
+Kaynak klasöründe `npm test`, `npm run test:ui` ve `npm run test:toggle` çalıştırın. Gerçek model testi için PowerShell'de `$env:MANGAFLOW_TEST_OLLAMA='1'` ayarlayıp `node tools/compare-hybrid.cjs reader` veya ayrı ayrı `node tools/compare-hybrid.cjs hybrid`, `node tools/compare-hybrid.cjs opus`, `node tools/compare-hybrid.cjs ollama` çalıştırın. Geçici test profili ve 127.0.0.1 üzerindeki ayrı Ollama süreci kalıcı izinleri değiştirmez.
+
+# MangaFlow 0.4.7
+
+## Bölüm hafızası ve seri sözlükleri
+
+- **Claude API → Bölüm hafızası → Önceki konuşmaları kullan** seçeneği başlangıçta kapalıdır. Açıldığında yeni çevirilerde aynı sekme ve bölümde doğrulama kontrollerinden geçen önceki İngilizce ve Türkçe konuşmalar Claude'a gönderilir. Giriş maliyeti artabilir. Derinlik 3, 6 (varsayılan) veya 12 balon, toplam metin sınırı 1.800 karakterdir.
+- Hafızayı okumaya başlamadan önce açın. O andan sonra işlenen görseller kullanılır. Önceden tamamlanan görseller otomatik olarak tekrar çevrilmez. Önceki görsel hâlâ işleniyorsa en fazla 2,5 saniye beklenir. Araya atlanmış bir görsel girerse veya site eski görselleri kaldırırsa daha az bağlam kullanılabilir.
+- **Hafızayı görüntüle** en son işlenen görselin sonundaki konuşmaları gösterir. **Bölüm hafızasını temizle** geçici geçmişi sıfırlar. Gönderilmiş istekleri geri çekmez. OCR ve çeviri önbelleğini silmek için ayrı önbellek düğmesini kullanın. Sekme yenilenince, bölüm değişince veya hafıza kapatılınca konuşma geçmişi sıfırlanır.
+- **İsimler ve terimler** altında genel sözlüğe ek olarak site ve seri bazında kalıcı bir sözlük bulunur. Örneğin `Shadow Monarch = Gölge Hükümdarı`. Öncelik seri sözlüğündedir. Birleşik sözlük en fazla 64 terim içerir. Boş kaydetmek o serinin kayıtlarını siler. Kaydetme, açık bölümün yeniden çevrilmesine ve Claude kullanılıyorsa yeni isteklere yol açabilir.
+- Seri, okuyucu adresinden tanınır. Örnek biçim `/comics/seri/chapter/12`. Desteklenmeyen adreslerde genel sözlüğü kullanın. Adresi hiç değişmeyen sonsuz kaydırma sitelerinde bölüm geçişinde geçmişi elle temizleyin. OPUS-MT, Chrome ve TranslateGemma sözlüğü kullanır. Konuşma geçmişi yalnızca Claude'a gider. Otomatik hikâye özeti yoktur.
+
+## Geliştirici notu
+
+`chapter-memory.js` seri kimliğini, terim önceliğini ve okuma sırasını yönetir. `content.js` OCR kuyruğu ile sonuçları ilişkilendirir. `translation-contract.js` bağlamlı isteklerin önbellek anahtarını SHA-256 ile üretir. `service-worker.js` kayıtlı onayı ve derinliği tekrar kontrol eder. `claude-client.js` önceki konuşmaları hedef balonlardan ayırır. Bağlam için ek görsel gönderilmez.
+
+Testler için kaynak klasöründe `npm test`, `npm run test:ui`, `npm run test:toggle` ve `npm run test:browser` çalıştırın. Claude protokolü sahte yanıtlarla, OCR ve OPUS-MT yerel modellerle sınanır. Gerçek Claude kalitesi ve maliyeti ölçülmedi.
+
 # MangaFlow 0.4.6
 
 **Görsel işleme ve kuyruk.** Çakışan metinleri ayıklama ve yakın satırları birleştirme hızlandırıldı. Aynı görselin birden çok kopyası tek işi paylaşır. Sayaçlar sayfadaki güncel görselleri sayar. Kaynağı değişen veya kaldırılan görsellerin eski kutuları temizlenir.

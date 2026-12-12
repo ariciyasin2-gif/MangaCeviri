@@ -8,7 +8,9 @@ const {chromium}=require('playwright'),fs=require('fs'),path=require('path'),ass
   window.failProbe=false;window.failClaudeProbe=true;window.allowPermission=true;window.claudeProbeCount=0;
   window.failGlobalToggle=false;
   const changedListeners=[];
-  const status=()=>({settings:structuredClone(db['mangaflow.settings']),total:0,queued:0,running:0,done:0,failed:0,errors:[],warnings:[]});
+  const series = {key:'fixture',label:'Alpha',glossary:{}};
+  let pairs = [{en:'Find the key!',tr:'Anahtarı bul!'}];
+  const status=()=>({series,settings:structuredClone(db['mangaflow.settings']),total:0,queued:0,running:0,done:0,failed:0,errors:[],warnings:[]});
   window.chrome={
    storage:{onChanged:{addListener:listener=>changedListeners.push(listener)},local:{
     get:async keys=>{if(keys==null)return structuredClone(db);const out={};for(const k of typeof keys==='string'?[keys]:Array.isArray(keys)?keys:Object.keys(keys)){if(Object.hasOwn(db,k))out[k]=structuredClone(db[k]);else if(!Array.isArray(keys)&&typeof keys==='object')out[k]=keys[k];}return out;},
@@ -16,6 +18,9 @@ const {chromium}=require('playwright'),fs=require('fs'),path=require('path'),ass
    }},
    permissions:{request:async()=>window.allowPermission},
    tabs:{query:async()=>[{id:1}],sendMessage:async(_id,message)=>{
+    if(message.type==='chapterPreview') return {ok:true,pairs};
+    if(message.type==='clearChapter') pairs=[];
+    if(message.type==='saveSeries') series.glossary=structuredClone(message.glossary);
     if(message.type==='settingsChanged') window.lastSettingsMessage=structuredClone(message.settings);
     return {ok:true,status:status()};
    }},
@@ -97,6 +102,19 @@ const {chromium}=require('playwright'),fs=require('fs'),path=require('path'),ass
  await page.evaluate(()=>window.failProbe=true);await button.click();await page.waitForFunction(()=>document.querySelector('#gemmaNote').textContent.includes('açılamadı'));assert.equal(await page.locator('#translationMode').inputValue(),'opus');
  console.log('PASS Gemma aç/kapat, önceki OPUS motoruna dönüş ve başarısız açılışı geri alma (sahte Chrome API).');
  const mode=page.locator('#translationMode');
+ await mode.selectOption('hybrid');
+ await page.waitForFunction(()=>!document.querySelector('#translationMode').disabled&&document.querySelector('#translationMode').value==='opus');
+ await page.evaluate(()=>window.failProbe=false);
+ await mode.selectOption('hybrid');
+ await page.waitForFunction(()=>window.lastSettingsMessage?.translationMode==='hybrid'&&!document.querySelector('#translationMode').disabled);
+ assert.equal(await page.locator('#hybridNote').isVisible(),true);
+ assert.equal(await page.locator('#quickPreview').isVisible(),false);
+ assert.equal(await page.locator('#claudeBox').isVisible(),false);
+ assert.equal(await page.locator('#gemmaEnabled').isChecked(),true);
+ await button.click();
+ await page.waitForFunction(()=>window.lastSettingsMessage?.translationMode==='opus'&&!document.querySelector('#translationMode').disabled);
+ assert.equal(await page.evaluate(()=>window.lastSettingsMessage.ollamaEnabled),false);
+ console.log('PASS Hibrit seçiminde yerel izin ve model kontrolü, başarısız seçimden dönüş ve kapanış.');
  await mode.selectOption('claude');await page.waitForFunction(()=>!document.querySelector('#claudeBox').hidden);
  await page.evaluate(()=>window.failProbe=false);await button.click();await page.waitForFunction(()=>document.querySelector('#toggleGemma').getAttribute('aria-pressed')==='true');
  await button.click();await page.waitForFunction(()=>document.querySelector('#toggleGemma').getAttribute('aria-pressed')==='false');assert.equal(await mode.inputValue(),'claude');
@@ -113,6 +131,25 @@ const {chromium}=require('playwright'),fs=require('fs'),path=require('path'),ass
  assert.equal(await mode.inputValue(),'claude');await page.screenshot({path:path.join(__dirname,'gemma-ui-on.png'),fullPage:true});
  console.log('PASS Kaydedilmiş sahte anahtarla başarılı sınama Claude motorunu seçer.');
 
+ await page.locator('summary').filter({hasText:'Bölüm hafızası'}).click();
+ assert.equal(await page.locator('#chapterMemory').isChecked(),false);
+ assert.equal(await page.locator('#memoryDepth').inputValue(),'6');
+ await page.locator('#chapterMemory').check();
+ await page.locator('#memoryDepth').selectOption('12');
+ await page.waitForFunction(()=>window.lastSettingsMessage?.memoryDepth===12);
+ await page.locator('#memoryView summary').click();
+ await page.getByText('Anahtarı bul!',{exact:true}).waitFor();
+ await page.locator('#clearChapter').click();
+ await page.getByText('Henüz doğrulanmış konuşma yok.').waitFor();
+ await page.locator('summary').filter({hasText:'İsimler ve terimler'}).click();
+ await page.locator('#seriesGlossary').fill('Jinwoo = Jinwoo');
+ await page.locator('#saveSeries').click();
+ await page.getByText('Seri sözlüğü kaydedildi.').waitFor();
+ assert.equal(await page.locator('#glossary').inputValue(),'');
+ await page.locator('#seriesGlossary').fill('');
+ await page.locator('#saveSeries').click();
+ await page.getByText('Seri sözlüğü temizlendi.').waitFor();
+ console.log('PASS Hafıza seçimi, derinlik, önizleme ve temizleme. Seri sözlüğü genel ayarı değiştirmedi.');
  await page.locator('#removeClaude').click();await page.waitForFunction(()=>document.querySelector('#translationMode').value==='opus');
  await mode.selectOption('claude');await page.waitForFunction(()=>!document.querySelector('#claudeBox').hidden);
  await page.evaluate(()=>window.allowPermission=false);await page.locator('#claudeKey').fill(fakeKey);const probesBefore=await page.evaluate(()=>window.claudeProbeCount);

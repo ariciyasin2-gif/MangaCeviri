@@ -5,7 +5,7 @@
   // Chrome's built-in on-device Translator API. The provider appends the browser major version, since the model ships with Chrome.
   // The offscreen engine (translation-worker) never receives this mode; content.js maps it to OPUS when the API is unusable.
   const CHROME = Object.freeze({ id: "chrome", model: "chrome-builtin-translator/en-tr", version: "chrome-translator-v1" });
-  const MODES = Object.freeze(["opus", "chrome", "ollama", "claude"]);
+  const MODES = Object.freeze(["opus", "chrome", "ollama", "claude", "hybrid"]);
   const CLAUDE_MODELS = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"];
   /** ONNX iş parçacığı sayısı. OCR ve çeviri aynı anda çalıştığından çekirdekler paylaşılır; izolasyon yoksa SharedArrayBuffer da yoktur. */
   function wasmThreads(scope = root) {
@@ -26,18 +26,36 @@
   }
   function options(raw = {}) {
     // Kaldırılan motorların (Qwen) eski kayıtlı ayarları OPUS-MT'ye döner.
-    const removed = raw.translationMode === "ollama" && raw.ollamaModel && raw.ollamaModel !== GEMMA_MODEL;
+    const removed = ["ollama","hybrid"].includes(raw.translationMode) && raw.ollamaModel && raw.ollamaModel !== GEMMA_MODEL;
     const mode = MODES.includes(raw.translationMode) && !removed ? raw.translationMode : "opus";
     const endpoint = new URL(raw.ollamaEndpoint || "http://127.0.0.1:11434");
     if (endpoint.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(endpoint.hostname) || endpoint.username || endpoint.password || endpoint.search || endpoint.hash || endpoint.pathname !== "/") throw Error("Ollama adresi yalnızca yerel bilgisayarın HTTP kök adresi olabilir.");
     return { translationMode: mode, ollamaEnabled: raw.ollamaEnabled === true && !removed, ollamaEndpoint: endpoint.origin, ollamaModel: GEMMA_MODEL, allowOpusFallback: raw.allowOpusFallback === true, claudeModel: CLAUDE_MODELS.includes(raw.claudeModel) ? raw.claudeModel : CLAUDE_MODELS[0], quickPreview: raw.quickPreview !== false, glossary: glossary(raw.glossary) };
+  }
+  function memoryOptions(raw) {
+    return { chapterMemory: raw?.chapterMemory === true, memoryDepth: [3,6,12].includes(raw?.memoryDepth) ? raw.memoryDepth : 6 };
+  }
+  function dialogue(raw, depth = 12) {
+    const pairs = [];
+    let remaining = 1800;
+    if (!Array.isArray(raw)) return pairs;
+    for (const row of raw.slice(-Math.min(depth, 12)).reverse()) {
+      if (typeof row?.en !== 'string' || typeof row?.tr !== 'string') continue;
+      const en = row.en.trim(), tr = row.tr.trim();
+      if (!en || !tr || en.length > 400 || tr.length > 400) continue;
+      remaining -= en.length + tr.length;
+      if (remaining < 0) break;
+      pairs.unshift({ en, tr });
+    }
+    return pairs;
   }
   function normalizeRequest(raw) {
     if (!Array.isArray(raw?.balloons) || !raw.balloons.length || raw.balloons.length > 256) throw Error("Çeviri isteğinde 1–256 konuşma balonu olmalıdır.");
     const seen = new Set(); let chars = 0;
     const balloons = raw.balloons.map((b, i) => { const id = String(b.id ?? i), text = String(b.text || "").trim(); if (!text || text.length > 2500 || id.length > 100 || seen.has(id)) throw Error("Konuşma balonu kimliği veya metni geçersiz."); seen.add(id); chars += text.length; return { id, text }; });
     if (chars > 32000) throw Error("Çeviri isteği çok uzun; görseli daha küçük parçalarda işleyin.");
-    return { balloons, glossary: glossary(raw.glossary) };
+    const previous = dialogue(raw.previous);
+    return { balloons, glossary: glossary(raw.glossary), ...(previous.length ? {previous} : {}) };
   }
   function terms(text, dictionary) {
     return Object.entries(dictionary).filter(([source]) => termRegex([source]).test(text));
@@ -228,9 +246,16 @@
   }
   function cacheIdentity(engine, request) {
     const r = normalizeRequest(request);
-    return JSON.stringify({ engine: { id: engine.id, model: engine.model, version: engine.version }, prompt: PROMPT_VERSION, glossary: Object.entries(protectedGlossary(r)).sort(([a], [b]) => a.localeCompare(b)), balloons: r.balloons });
+    return JSON.stringify({ engine: { id: engine.id, model: engine.model, version: engine.version }, prompt: PROMPT_VERSION, glossary: Object.entries(protectedGlossary(r)).sort(([a], [b]) => a.localeCompare(b)), balloons: r.balloons, previous: ["claude","hybrid"].includes(engine.id) ? r.previous : undefined });
   }
-  const api = { PROMPT_VERSION, GEMMA_MODEL, gemmaPrompt, OPUS, CHROME, wasmThreads, MODES, glossary, options, normalizeRequest, protectedGlossary, terms, termRegex, issue, settle, validate, cacheIdentity, prepareSource, splitSentences, continues, canJoinBalloons, joinSources, splitTranslation, continuationGroups };
+  // Geçmiş metnini IndexedDB anahtarına yazma. Bağlamsız kayıtların anahtarı değişmez.
+  async function storageIdentity(engine, request) {
+    const key = cacheIdentity(engine, request);
+    if (!["claude","hybrid"].includes(engine.id) || !request.previous?.length) return key;
+    const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
+    return "context:" + Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
+  }
+  const api = { memoryOptions, dialogue, storageIdentity, PROMPT_VERSION, GEMMA_MODEL, gemmaPrompt, OPUS, CHROME, wasmThreads, MODES, glossary, options, normalizeRequest, protectedGlossary, terms, termRegex, issue, settle, validate, cacheIdentity, prepareSource, splitSentences, continues, canJoinBalloons, joinSources, splitTranslation, continuationGroups };
   root.MangaFlowTranslation = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(globalThis);

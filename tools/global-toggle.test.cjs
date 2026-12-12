@@ -58,9 +58,19 @@ async function prepareExtension(directory) {
   const manifest = JSON.parse(await fs.readFile(manifestFile, 'utf8'));
   // Normal registration intentionally excludes loopback. Register the same tab
   // scripts on the private test server through this fixture's manifest.
-  manifest.host_permissions = [LOCAL_SITE];
+  manifest.host_permissions = [LOCAL_SITE, 'https://api.anthropic.com/*'];
+  // Only this disposable extension intercepts the Claude transport. No paid requests.
+  const worker = path.join(directory, 'service-worker.js');
+  const workerCode = await fs.readFile(worker, 'utf8');
+  assert.ok(workerCode.includes('new ClaudeClient()'));
+  await fs.writeFile(worker,workerCode.replace('new ClaudeClient()',`new ClaudeClient(async (_,opts)=>{
+    const body=JSON.parse(opts.body), input=JSON.parse(body.messages[0].content[0].text);
+    (globalThis.fixtureCalls??=[]).push(input);
+    const translations=input.balloons.map(b=>({id:b.id,text:'Merhaba dostum!'}));
+    return Response.json({content:[{type:'text',text:JSON.stringify({translations})}]});
+  })`));
   manifest.content_scripts = [{matches: [LOCAL_SITE], run_at: 'document_idle',
-    js: ['translation-contract.js', 'chrome-translator.js', 'manga-fonts.js', 'font-matcher.js', 'overlay-renderer.js', 'content.js']}];
+    js: ['translation-contract.js', 'chrome-translator.js', 'manga-fonts.js', 'font-matcher.js', 'overlay-renderer.js', 'hybrid-translator.js','chapter-memory.js', 'content.js']}];
   await fs.writeFile(manifestFile, JSON.stringify(manifest));
   await fs.writeFile(path.join(directory, 'offscreen.js'), fakeOffscreen);
 }
@@ -167,6 +177,51 @@ async function main() {
     await Promise.all([first, second, pending, whileDisabled].map(expectTranslation));
     assert.equal(await offscreenCount(popup), 1);
     console.log('PASS Yeniden açınca önceden açık sekmeler ve kapalıyken açılan sekme çeviriye döner.');
+    await worker.evaluate(()=>chrome.storage.local.set({
+      'mangaflow.settings':{translationMode:'claude',chapterMemory:true,memoryDepth:6,autoTranslate:true},
+      'mangaflow.claudeKey':'fixture'
+    }));
+    const reader = await openTab('/comics/alpha/chapter/1');
+    await expectTranslation(reader);
+    const calls = () => worker.evaluate(()=>globalThis.fixtureCalls);
+    const tabId = await worker.evaluate(async url=>(await chrome.tabs.query({})).find(t=>t.url===url).id,reader.url());
+    const send = message => worker.evaluate(({tabId,message})=>chrome.tabs.sendMessage(tabId,message),{tabId,message});
+    const append = async (name, count) => {
+      await reader.evaluate(name=>{
+        const img = new Image(800,600);
+        img.src = '/' + name + '.png';
+        document.body.append(img);
+        img.scrollIntoView();
+      },name);
+      await reader.waitForFunction(n=>document.querySelectorAll('#mangaflow-root > div').length===n,count,{timeout:15000});
+    };
+    assert.equal((await calls())[0].previous_dialogue,undefined);
+    await reader.evaluate(()=>history.replaceState({},'',location.pathname+'?page=2#panel9'));
+    await append('two',2);
+    assert.equal((await calls()).at(-1).previous_dialogue[0].tr,'Merhaba dostum!');
+    assert.equal((await send({type:'chapterPreview'})).pairs.length,2);
+    await send({type:'clearChapter'});
+    await append('three',3);
+    assert.equal((await calls()).at(-1).previous_dialogue,undefined);
+    console.log('PASS Geçmiş Claude isteğine taşındı. Sayfa konumu ve elle temizleme doğrulandı.');
+    // Same document, new chapter without removing old images.
+    await reader.evaluate(()=>history.pushState({},'','/comics/alpha/chapter/2'));
+    await append('four',4);
+    assert.equal((await calls()).at(-1).previous_dialogue,undefined);
+    const {series}= (await send({type:'getStatus'})).status;
+    assert.equal(series.label,'alpha');
+    assert.equal((await send({type:'getStatus'})).status.total,1);
+
+    assert.ok((await send({type:'saveSeries',key:series.key,glossary:{Jinwoo:'Jinwoo'}})).ok);
+    await reader.close();
+    const same = await openTab('/comics/alpha/chapter/3');
+    await expectTranslation(same);
+    assert.equal((await calls()).at(-1).glossary.Jinwoo,'Jinwoo');
+    const other = await openTab('/comics/beta/chapter/1');
+    await expectTranslation(other);
+    assert.equal((await calls()).at(-1).glossary.Jinwoo,undefined);
+    assert.equal((await calls()).at(-1).previous_dialogue,undefined);
+    console.log('PASS Seri sözlüğü sonraki bölüme aktarıldı. Diğer seri ve yeni bölümün konuşmaları ayrı kaldı.');
   } finally {
     try {
       await browser?.close();

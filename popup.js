@@ -64,7 +64,7 @@ function sanitizeSettings(raw) {
   s.showOriginal = !!s.showOriginal;
   s.debugMock = !!s.debugMock;
   delete s.ocrEngine;delete s.storyContext;
-  return {...s,...globalThis.MangaFlowTranslation.options(s)};
+  return {...s,...globalThis.MangaFlowTranslation.options(s),...globalThis.MangaFlowTranslation.memoryOptions(s)};
 }
 async function loadSettings() {
   const r = await chrome.storage.local.get(KEY);
@@ -104,6 +104,11 @@ function render(status) {
   if (!active) return;
   const s = status.settings;
   renderTranslationSettings(s);
+  renderMemory(status);
+  const stats=status.hybridStats;
+  $('hybridStats').hidden=s.translationMode!=='hybrid'||!stats;
+  if(stats)$('hybridStats').textContent=stats.cached?'Son görsel önbellekten geldi.':
+    'Son görsel · OPUS '+(stats.opus||0)+(stats.local?' · Kalıp '+stats.local:'')+(stats.reused?' · Tekrar '+stats.reused:'')+' · Gemma incelemesi '+(stats.selected||0)+' · Güncellenen '+(stats.revised||0);
   $("auto").checked = s.autoTranslate;
   $("showOriginal").checked = s.showOriginal;
   $("matchTextStyle").checked = s.matchTextStyle !== false;
@@ -141,7 +146,7 @@ function renderOverlayFont(value) {
   if (document.activeElement !== input) input.value = custom ? name : "";
 }
 function showFontScale(v) { $("fontScaleValue").textContent = "%" + Math.round(Number(v) * 100); }
-const ENGINE_NAMES = { opus: "OPUS-MT", chrome: "Chrome çevirisi", claude: "Claude API", ollama: "TranslateGemma 4B" };
+const ENGINE_NAMES = { hybrid: "Hibrit", opus: "OPUS-MT", chrome: "Chrome çevirisi", claude: "Claude API", ollama: "TranslateGemma 4B" };
 function chip(el, label, value) { const b = document.createElement("b"); b.textContent = value; el.replaceChildren(label + " · ", b); el.title = label + ": " + value; }
 // Kart: sayılar, ilerleme çubuğu, motor çipleri ve uyarılar (ayrıntılı metin "Gelişmiş > Teknik durum"da kalır).
 function renderProgress(status) {
@@ -161,6 +166,60 @@ function renderProgress(status) {
   lastErrors = status.errors || [];const missing = missingOrigins(lastErrors);
   $("grantNeeded").hidden = !missing.length;
   if (missing.length) $("grantNeededText").textContent = "Görseller " + missing.map((o) => new URL(o).host).join(", ") + " adresinden geliyor; okumak için izin gerekiyor.";
+}
+let currentSeries = '', seriesEdited = false, previewRevision = 0;
+function renderMemory({settings, series}) {
+  const {chapterMemory, memoryDepth} = globalThis.MangaFlowTranslation.memoryOptions(settings);
+  $('chapterMemory').checked = chapterMemory;
+  $('memoryDepth').value = String(memoryDepth);
+  $('memoryDepth').disabled = !chapterMemory;
+  const hybrid = settings.translationMode === 'hybrid';
+  $('chapterMemory').closest('label').hidden=hybrid;
+  $('memoryDepth').closest('label').hidden=hybrid;
+  $('chapterMemory').closest('.fold-body').querySelector('.note.info').hidden=hybrid;
+  const active = hybrid || (chapterMemory && settings.translationMode === 'claude');
+  $('memoryNote').textContent = hybrid ? 'Hibrit mod yalnızca son İngilizce balonu yerel bağlam olarak kullanır. Claude ayarları korunur.' : !chapterMemory ? 'Hafıza kapalı.' : active
+    ? 'Yeni çevirilerde en fazla ' + memoryDepth + ' önceki balon kullanılır.'
+    : 'Hafıza, Claude seçilince devreye girer.';
+  $('clearChapter').disabled = !active;
+  $('memoryView').hidden = !active;
+  if (!active) { $('memoryView').open=false; $('memoryPairs').replaceChildren(); }
+  else if ($('memoryView').open) void showPairs();
+  const key = series?.key || '';
+  if (key !== currentSeries) {
+    currentSeries = key;
+    seriesEdited = false;
+    $('seriesNote').textContent = '';
+  }
+  $('seriesName').textContent = key ? 'Seri · ' + series.label : 'Bu sayfada seri tanınamadı. Genel sözlüğü kullanabilirsiniz.';
+  $('seriesGlossary').disabled = $('saveSeries').disabled = !key;
+  if (!seriesEdited) $('seriesGlossary').value = Object.entries(series?.glossary || {}).map(([a,b])=>a+' = '+b).join('\n');
+}
+async function showPairs() {
+  const token = ++previewRevision;
+  if (!$('memoryView').open) return;
+  const response = await send({type:'chapterPreview'});
+  if (token !== previewRevision || !$('memoryView').open) return;
+  const box = $('memoryPairs');
+  const rows = (response.pairs || []).map(pair => {
+    const p = document.createElement('p'), target = document.createElement('strong');
+    target.textContent = pair.tr;
+    p.append(pair.en, document.createElement('br'), target);
+    return p;
+  });
+  box.replaceChildren(...(rows.length ? rows : [response.error || 'Henüz doğrulanmış konuşma yok.']));
+}
+async function saveSeries() {
+  const key = currentSeries, value = $('seriesGlossary').value;
+  const entries = globalThis.MangaFlowTranslation.glossary(value);
+  if (value.split(/\r?\n/).filter(s=>s.trim()).length !== new Set(Object.keys(entries).map(k=>k.toLowerCase())).size) {
+    $('seriesNote').textContent = 'En fazla 64 farklı terim girin. Kaynak ve hedef 1–80 karakter olmalı.';
+    return;
+  }
+  const r = await send({type:'saveSeries',key,glossary:entries});
+  if (key !== currentSeries) return;
+  if (r.ok) { seriesEdited = $('seriesGlossary').value !== value; render(r.status); }
+  $('seriesNote').textContent = r.ok ? (value.trim() ? 'Seri sözlüğü kaydedildi.' : 'Seri sözlüğü temizlendi.') : r.error;
 }
 async function refresh() {
   if (globalEnabled !== true) {
@@ -238,12 +297,13 @@ async function grantMissing(){const origins=missingOrigins(lastErrors);if(!origi
  const r=await send({type:'translateNow'});render(r.ok?r.status:null);}
 let lastErrors=[];
 function renderTranslationSettings(s){
- const gemmaOn=s.ollamaEnabled&&s.translationMode==='ollama',active=document.activeElement;
+ const hybrid=s.translationMode==='hybrid',gemmaOn=s.ollamaEnabled&&(hybrid||s.translationMode==='ollama'),active=document.activeElement;
+ $('hybridNote').hidden=!hybrid;
  if(!gemmaBusy){$('translationMode').value=s.translationMode;$('gemmaEnabled').checked=gemmaOn;}
  if(active!==$('ollamaEndpoint'))$('ollamaEndpoint').value=s.ollamaEndpoint;
  if(active!==$('glossary'))$('glossary').value=Object.entries(s.glossary||{}).map(([a,b])=>a+' = '+b).join('\n');
  $('quickPreview').checked=s.quickPreview!==false;$('allowOpusFallback').checked=s.allowOpusFallback;
- $('quickPreview').closest('label').hidden=!gemmaOn;
+ $('quickPreview').closest('label').hidden=!gemmaOn||hybrid;
  $('allowOpusFallback').closest('label').hidden=!gemmaOn&&s.translationMode!=='claude';
  $('toggleGemma').disabled=gemmaBusy;
  $('toggleGemma').textContent=gemmaBusy?'Kontrol ediliyor…':gemmaOn?"TranslateGemma'yı kapat":"TranslateGemma'yı aç";
@@ -252,7 +312,7 @@ function renderTranslationSettings(s){
  const usable=!['unsupported','unavailable'].includes(chromeState);
  $('translationMode').querySelector('[value="chrome"]').disabled=!usable&&s.translationMode!=='chrome';
  // Chrome dil paketi yalnızca Chrome çevirisi kullanılıyorsa (tek başına veya TranslateGemma'nın ön çevirisi olarak) ilgilidir.
- const usesChrome=s.translationMode==='chrome'||gemmaOn&&s.quickPreview!==false;
+ const usesChrome=s.translationMode==='chrome'||gemmaOn&&!hybrid&&s.quickPreview!==false;
  $('chromeNote').hidden=!usesChrome;$('claudeBox').hidden=s.translationMode!=='claude';if(document.activeElement!==$('claudeModel'))$('claudeModel').value=s.claudeModel||'claude-haiku-5-5';$('prepareChrome').disabled=!usable||preparing;$('prepareChrome').hidden=!usesChrome||chromeState==='available';
 }
 // Chrome yerleşik çeviri: dil paketi indirmesini Chrome yalnızca kullanıcı tıklamasıyla başlatır; bu yüzden düğme açılır penceredir.
@@ -264,7 +324,7 @@ async function prepareChrome(){if(!chromeTranslator||preparing)return;preparing=
  catch(e){preparing=false;await updateChromeStatus().catch(()=>{});$('chromeNote').textContent='Chrome çevirisi hazırlanamadı: '+(e.message||e)+' OPUS-MT kullanılmaya devam eder.';}}
 // TranslateGemma anahtarı: motor ancak Ollama ve model hazırsa değişir; kapatınca önceki motora (Chrome/OPUS) dönülür.
 let gemmaBusy=false;
-async function toggleGemma(on){if(gemmaBusy)return;gemmaBusy=true;const box=$('gemmaEnabled'),note=$('gemmaNote');box.disabled=true;let before=null;
+async function toggleGemma(on,mode='ollama'){if(gemmaBusy)return;gemmaBusy=true;$('translationMode').disabled=true;const box=$('gemmaEnabled'),note=$('gemmaNote');box.disabled=true;let before=null;
  try{
   if(!on){const s=await loadSettings();const mode=['chrome','claude'].includes(s.modeBeforeGemma)?s.modeBeforeGemma:'opus';if(!await change({ollamaEnabled:false,translationMode:mode}))throw Error('Motor ayarı kaydedilemedi.');note.textContent='TranslateGemma kapalı. '+ENGINE_NAMES[mode]+' kullanılıyor.';return;}
   // İzin isteği kullanıcı tıklamasına bağlıdır; öncesinde await olmamalı.
@@ -274,10 +334,10 @@ async function toggleGemma(on){if(gemmaBusy)return;gemmaBusy=true;const box=$('g
   const s=await loadSettings();before={ollamaEnabled:s.ollamaEnabled,ollamaEndpoint:s.ollamaEndpoint,translationMode:s.translationMode,modeBeforeGemma:s.modeBeforeGemma};
   await saveSettings({ollamaEnabled:true,ollamaEndpoint:endpoint});
   const r=await chrome.runtime.sendMessage({type:'ollamaProbe'});if(!r?.ok)throw Error(r?.error||'Ollama yanıt vermedi.');
-  if(!await change({translationMode:'ollama',modeBeforeGemma:s.translationMode==='ollama'?s.modeBeforeGemma:['chrome','claude'].includes(s.translationMode)?s.translationMode:'opus'}))throw Error('Motor ayarı kaydedilemedi.');before=null;
-  note.textContent='TranslateGemma açık. İlk çeviride model belleğe yüklenir; bu biraz sürebilir.';
+  if(!await change({translationMode:mode,modeBeforeGemma:['hybrid','ollama'].includes(s.translationMode)?s.modeBeforeGemma:['chrome','claude'].includes(s.translationMode)?s.translationMode:'opus'}))throw Error('Motor ayarı kaydedilemedi.');before=null;
+  note.textContent=mode==='hybrid'?'Hibrit mod açık. İlk inceleme sırasında TranslateGemma yüklenir.':'TranslateGemma açık. İlk çeviride model belleğe yüklenir; bu biraz sürebilir.';
  }catch(e){if(before)await saveSettings(before).catch(()=>{});note.textContent='TranslateGemma açılamadı: '+(e.message||e)+' Önceki çeviri motoru korunuyor.';}
- finally{gemmaBusy=false;box.disabled=false;renderTranslationSettings(await loadSettings());}}
+ finally{gemmaBusy=false;box.disabled=false;$('translationMode').disabled=false;renderTranslationSettings(await loadSettings());}}
 // Ollama kapatılınca yalnızca Ollama modu OPUS'a döner; Chrome/OPUS seçimi korunur.
 const CLAUDE_KEY='mangaflow.claudeKey',CLAUDE_ORIGIN='https://api.anthropic.com/*';
 async function renderClaudeKey(){const key=(await chrome.storage.local.get(CLAUDE_KEY))[CLAUDE_KEY];$('claudeKey').value='';$('claudeKey').placeholder=key?'Kayıtlı: sk-ant-…'+key.slice(-4):'sk-ant-...';$('removeClaude').disabled=!key;return key;}
@@ -292,7 +352,7 @@ async function saveClaude(){const typed=$('claudeKey').value.trim();
     $('claudeNote').textContent='Claude hazır ('+r.result.model+'). Deneme: “I\'m all ears.” → “'+r.result.sample+'”. Yeni görseller Claude ile çevrilir.';}
   catch(e){$('claudeNote').textContent='Anahtar kayıtlı; bağlantı doğrulanamadı: '+e.message;}finally{$('saveClaude').disabled=false;}}
 async function removeClaude(){await chrome.storage.local.remove(CLAUDE_KEY);await renderClaudeKey();await change({translationMode:'opus'});$('claudeNote').textContent='Anahtar silindi; OPUS-MT kullanılıyor.';}
-async function modeWithoutOllama(){const m=(await loadSettings()).translationMode;return m==='ollama'?'opus':m;}
+async function modeWithoutOllama(){const m=(await loadSettings()).translationMode;return ['ollama','hybrid'].includes(m)?'opus':m;}
 async function init() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   tabId = tab?.id;
@@ -356,10 +416,21 @@ async function init() {
   $('grantImageOrigin').addEventListener('click',async()=>{try{const u=new URL($('imageOrigin').value);if(!['http:','https:'].includes(u.protocol))throw Error('HTTP veya HTTPS adresi girin');const granted=await chrome.permissions.request({origins:[u.origin+'/*']});$('imageOriginNote').textContent=granted?'İzin verildi. Geçerli sayfayı çevir düğmesiyle yeniden deneyin.':'İzin verilmedi.';}catch(e){$('imageOriginNote').textContent=e instanceof TypeError?'Geçerli bir adres girin (https:// ile başlamalı).':e.message;}});
   $('extensionOrigin').textContent='chrome-extension://'+chrome.runtime.id;
   // TranslateGemma menüden seçilirse anahtarla aynı kontrolden geçer (Ollama ve model hazır mı).
-  $('translationMode').addEventListener('change',e=>{if(e.target.value==='ollama')void toggleGemma(true);else{$('gemmaNote').textContent='TranslateGemma kapalı. '+ENGINE_NAMES[e.target.value]+' kullanılıyor.';void change({translationMode:e.target.value,ollamaEnabled:false});}});
+  $('translationMode').addEventListener('change',e=>{if(['ollama','hybrid'].includes(e.target.value))void toggleGemma(true,e.target.value);else{$('gemmaNote').textContent='TranslateGemma kapalı. '+ENGINE_NAMES[e.target.value]+' kullanılıyor.';void change({translationMode:e.target.value,ollamaEnabled:false});}});
   $('allowOpusFallback').addEventListener('change',e=>void change({allowOpusFallback:e.target.checked}));
   $('ollamaEndpoint').addEventListener('change',async()=>{if(await change({ollamaEndpoint:$('ollamaEndpoint').value,ollamaEnabled:false,translationMode:await modeWithoutOllama()}))$('ollamaNote').textContent='Adres değişti. TranslateGemma anahtarını yeniden açın.';});
   $('testOllama').addEventListener('click',async()=>{try{const r=await chrome.runtime.sendMessage({type:'ollamaProbe'});$('ollamaNote').textContent=r.ok?'Ollama hazır: '+r.result.model+' / '+r.result.version.slice(0,12):r.error;}catch(e){$('ollamaNote').textContent=e.message;}});
+  $('chapterMemory').addEventListener('change',e=>void change({chapterMemory:e.target.checked}));
+  $('memoryDepth').addEventListener('change',e=>void change({memoryDepth:Number(e.target.value)}));
+  $('memoryView').addEventListener('toggle',()=>void showPairs());
+  $('clearChapter').addEventListener('click',async()=>{
+    const r = await send({type:'clearChapter'});
+    $('memoryView').open = true;
+    if (r.ok) await showPairs();
+    else $('memoryPairs').textContent = r.error;
+  });
+  $('seriesGlossary').addEventListener('input',()=>{seriesEdited=true;$('seriesNote').textContent='';});
+  $('saveSeries').addEventListener('click',()=>void saveSeries());
   $('saveTranslationContext').addEventListener('click',()=>void change({glossary:$('glossary').value}));
   $('quickPreview').addEventListener('change',e=>void change({quickPreview:e.target.checked}));
   $('gemmaEnabled').addEventListener('change',e=>void toggleGemma(e.target.checked));

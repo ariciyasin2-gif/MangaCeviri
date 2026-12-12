@@ -1,0 +1,141 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {OllamaClient} from '../ollama-client.js';
+import '../hybrid-translator.js';
+const C=globalThis.MangaFlowTranslation;
+const {HybridTranslator,identity}=globalThis.MangaFlowHybrid;
+const opts=C.options({translationMode:'hybrid',ollamaEnabled:true});
+const model={id:'ollama',model:C.GEMMA_MODEL,version:'test'};
+const expected=identity(model);
+const req={balloons:[{id:'a',text:'Where is the key?'},{id:'b',text:'I left it with him yesterday.'},{id:'c',text:'Run!'}]};
+const base=['Anahtar nerede?','Dün onunla bıraktım.','Kaç!'];
+const make=(refine,describeGemma=async()=>model)=>new HybridTranslator({
+  opus:async request=>({translations:request.balloons.map(b=>base['abc'.indexOf(b.id)]),engine:C.OPUS,warnings:[]}),
+  refine,describeGemma
+});
+test('Hibrit onay olmadan Ollama bağlantısı kurmaz',async()=>{
+  let calls=0;
+  const h=make(()=>calls++,()=>calls++);
+  await assert.rejects(()=>h.describe({...opts,ollamaEnabled:false}),/açın/);
+  await assert.rejects(()=>h.translate(req,{...opts,ollamaEnabled:false},expected),/kapalı/);
+  assert.equal(calls,0);
+});
+test('Kısa replik için Gemma üretim çağrısı yok',async()=>{
+  let calls=0;
+  const h=make(()=>calls++);
+  const result=await h.translate({balloons:[req.balloons[2]]},opts,expected);
+  assert.equal(calls,0);
+  assert.deepEqual(result.translations,['Kaç!']);
+});
+test('Önce OPUS gösterilir, sadece riskli balon güncellenir, okuma sırası korunur',async()=>{
+  let draft;
+  const h=make(async (request,engine,context)=>{
+    assert.deepEqual(draft,base);
+    assert.deepEqual(request.balloons,[req.balloons[1]]);
+    assert.equal(context,'Where is the key?');
+    assert.equal(engine,model);
+    return {translations:['Dün onu ona bıraktım.']};
+  });
+  const r=await h.translate(req,opts,expected,undefined,v=>{draft=v;});
+  assert.deepEqual(r.translations,['Anahtar nerede?','Dün onu ona bıraktım.','Kaç!']);
+  assert.equal(r.metrics.revised,1);
+});
+test('Önceki sayfanın son satırı bağlamdır, ek sayı reddedilir',async()=>{
+  const one={balloons:[req.balloons[1]],previous:[{en:'Where is my bag?',tr:'Çantam nerede?'}]};
+  const h=make(async (r,e,c)=>{assert.equal(c,one.previous[0].en);return {translations:['Ona 3 tane bıraktım.']};});
+  assert.deepEqual((await h.translate(one,opts,expected)).translations,[base[1]]);
+  assert.notEqual(await C.storageIdentity(expected,one),await C.storageIdentity(expected,{...one,previous:[]}));
+  assert.notEqual(await C.storageIdentity(expected,one),await C.storageIdentity(identity({...model,version:'new'}),one));
+});
+test('Hatalı çıktı geçerli satırların üstüne yazılmaz, taşıma hatası izinsiz gizlenmez',async()=>{
+  for(const text of [null,'','Anahtar nerede?','Onu bıraktım.','Give it to him!', 'Give it to ona!','Ona ver.\nOnu ona bırak.']){
+    const h=make(async()=>({translations:[text]}));
+    assert.deepEqual((await h.translate(req,opts,expected)).translations,base);
+  }
+  const h=make(async()=>{throw Error('yerel hata');});
+  await assert.rejects(()=>h.translate(req,opts,expected),/yerel hata/);
+  const r=await h.translate(req,{...opts,allowOpusFallback:true},expected);
+  assert.equal(r.engine.id,'opus');
+  assert.match(r.warnings[0],/yerel hata/);
+});
+test('Kaydırmada iptal edilen yanıt kullanılmaz',async()=>{
+  const ac=new AbortController();
+  const h=make(async()=>{ac.abort();return {translations:['Ona bıraktım.']};});
+  await assert.rejects(()=>h.translate(req,{...opts,allowOpusFallback:true},expected,ac.signal),{name:'AbortError'});
+});
+test('Aynı metin ve bağlam tek üretim gerektirir, farklı bağlam yeniden işlenir',async()=>{
+  let calls=0;
+  const client=new OllamaClient(async(url,init)=>{
+    if(url.endsWith('/api/tags'))return Response.json({models:[{name:C.GEMMA_MODEL,digest:'e'.repeat(64)}]});
+    calls++;
+    const message=JSON.parse(init.body).messages[0].content;
+    assert.ok(message.endsWith(req.balloons[1].text));
+    return Response.json({done:true,message:{content:'Önceki satır.\nOna bıraktım.'}});
+  });
+  const engine=await client.describe(opts);
+  for(const prev of ['Is it safe?','Is it safe?','Where is it?']){
+    const r=await client.refine({balloons:[req.balloons[1]]},opts,null,engine,prev);
+    assert.deepEqual(r.translations,['Ona bıraktım.']);
+  }
+  assert.equal(calls,2);
+});
+
+test('Kalıp motoru sınırlı ve sözlük öncelikli, ek sözcükler kaybolmaz', async()=>{
+  const {localLine,needsPrior}=globalThis.MangaFlowHybrid;
+  const line=(text,dict={})=>localLine({text},dict);
+  assert.equal(line('I handed it to her!'),'Onu ona teslim ettim!');
+  assert.equal(line('I left it with him.'),'Onu ona bıraktım.');
+  assert.equal(line('I sent them to her.'),'Onları ona gönderdim.');
+  assert.equal(line('It’s up to you.'),'Karar senin.');
+  assert.equal(line('I sent it to her.',{sent:'ilettim'}),null);
+  for(const text of ['I never gave it to him.','I sent it to her yesterday.','I left it with her?','I gave it to Jinwoo.','I gave it to him 3 times.']) assert.equal(line(text),null);
+  assert.equal(needsPrior({balloons:[{text:'I sent it to her.'}]}),false);
+  const h=new HybridTranslator({opus:()=>assert.fail(),refine:()=>assert.fail()});
+  const r=await h.translate({balloons:[{text:'I gave it to him.'},{text:"I'm all ears."}]},opts,expected);
+  assert.equal(r.metrics.local,2);
+  assert.deepEqual(r.translations,['Onu ona verdim.','Dinliyorum.']);
+});
+test('Uzun görselde önce tüm OPUS parçaları, sonra seçici Gemma incelemesi',async()=>{
+  const events=[];
+  const h=new HybridTranslator({
+    opus:async ({balloons})=>{events.push('opus'+balloons.length);return {translations:balloons.map(b=>b.id==='0'?'Dün onunla bıraktım.':'Biraz bekle.')};},
+    refine:async ()=>{events.push('gemma');return {translations:['Dün onu ona bıraktım.']};}
+  });
+  const balloons=Array.from({length:9},(_,i)=>({id:String(i),text:i?'Please wait'+'.'.repeat(i):req.balloons[1].text}));
+  const r=await h.translate({balloons},opts,expected,null,rows=>events.push('shown'+rows.filter(Boolean).length));
+  assert.deepEqual(events,['opus6','shown6','opus3','shown9','gemma']);
+  assert.equal(r.translations[0],'Dün onu ona bıraktım.');
+  assert.equal(r.translations.length,9);
+});
+test('Tekrarlanan balonlar, yeni kimlikler ve değişen sözlük için doğru önbellek',async()=>{
+  let calls=0,reviews=0;
+  const h=new HybridTranslator({
+    opus:async ({balloons,glossary})=>{calls++;return {translations:balloons.map(()=>glossary.left||'Dün onunla bıraktım.')};},
+    refine:async ()=>{reviews++;return {translations:['Dün onu ona bıraktım.']};}
+  });
+  const one={balloons:[req.balloons[1]]};
+  await h.translate(one,opts,expected);
+  const hit=await h.translate({balloons:[{...one.balloons[0],id:'other'}]},opts,expected);
+  assert.equal(hit.metrics.reviewHits,1);
+  assert.equal(calls,1);assert.equal(reviews,1);
+  await h.translate({...one,previous:[{en:'Where is my coat?',tr:'Ceketim nerede?'}]},opts,expected);
+  assert.equal(calls,1);assert.equal(reviews,2);
+  await h.translate({...one,glossary:{left:'bıraktım'}},opts,expected);
+  assert.equal(calls,2);
+  h.clear();await h.translate(one,opts,expected);assert.equal(calls,3);
+});
+test('Aynı iki satırın bağlam ve hedef olarak kullanılması ayrı kaydedilir',async()=>{
+  const c=new OllamaClient(async url=>url.endsWith('/api/tags')?Response.json({models:[{name:C.GEMMA_MODEL,digest:'f'.repeat(64)}]}):Response.json({done:true,message:{content:'Nerede?\nBurada.'}}));
+  const e=await c.describe(opts);
+  const one={balloons:[{id:'2',text:'Here.'}]},two={balloons:[{id:'1',text:'Where?'},...one.balloons]};
+  await c.refine(one,opts,null,e,'Where?');
+  assert.equal(c.cachedReview(two,e),null);
+  assert.equal(c.cachedReview(one,e,'Where?').metrics.requests,0);
+  assert.equal((await c.refine(two,opts,null,e)).translations.length,2);
+});
+test('Önizleme sonrasında iptal gemma üretimi başlatmaz',async()=>{
+  const ac=new AbortController();let reviewed=false;
+  const h=make(async()=>{reviewed=true;});
+  await assert.rejects(()=>h.translate(req,opts,expected,ac.signal,()=>ac.abort()),{name:'AbortError'});
+  assert.equal(reviewed,false);
+});

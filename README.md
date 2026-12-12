@@ -4,14 +4,22 @@
 
 > Bu eklentiyi benim direktiflerimle Claude Code geliştirdi.
 
-**Kaynak sürümü 0.4.6.** [Değişiklikler](DEVAM_NOTLARI.md) · [0.4.6 GitHub sürüm sayfası](https://github.com/ariciyasin2-gif/MangaFlow/releases/tag/v0.4.6)
+**Kaynak sürümü 0.4.9.** [Değişiklikler](DEVAM_NOTLARI.md) · [0.4.9 GitHub sürüm sayfası](https://github.com/ariciyasin2-gif/MangaFlow/releases/tag/v0.4.9)
 
 | Çeviri motoru | Durum |
 |---|---|
 | **OPUS-MT** | **Önerilen**, varsayılan. Paketin içindedir, ek kurulum gerekmez |
 | Chrome çevirisi | Alternatif. Chrome 138+ yerleşik çevirisi; daha az bellek kullanır |
+| **Hibrit** | OPUS-MT ve yerel TranslateGemma. Ollama ve `translategemma:4b` gerekir. Claude kullanılmaz |
 | TranslateGemma 4B | Deneysel. Ollama ve ~3,3 GB model gerekir; yavaştır |
 | Claude API | İsteğe bağlı. Kendi API anahtarınızla çalışır ve kullanım ücretlidir |
+
+### 0.4.9 ile gelenler (0.4.7–0.4.9)
+
+- **Hibrit mod** uzun sayfalarda önce OPUS-MT çevirilerini gösterir. Altı replikten en fazla ikisini yerel TranslateGemma inceler. Gerektiğinde bir önceki İngilizce balon bağlam sağlar. Sayı, isim veya terim denetiminde reddedilen bir öneri geçerli çevirinin üzerine yazılmaz.
+- **Hız** için 16 yaygın replik ve 11 fiil kalıbı tam eşleşmede doğrudan çevrilir. Tekrarlanan replik ve incelemeler yeniden kullanılır. Tamamı önbellekte olan görsellerde modeller yeniden açılmaz.
+- **İsimler ve terimler** altında her seri için özel sözlük kaydedebilirsiniz. Seri sözlüğü genel sözlüğe göre önceliklidir.
+- **Claude bölüm hafızası** başlangıçta kapalıdır. Açarsanız aynı bölümdeki önceki 3, 6 veya 12 balonun İngilizce ve Türkçe metni Anthropic’e gönderilebilir. Kullanım maliyeti artabilir. Geçmişi menüden görüntüleyebilir veya temizleyebilirsiniz.
 
 ### 0.4.6’daki değişiklikler
 
@@ -55,7 +63,7 @@
 
 ## Kolay kurulum (Node.js gerekmez)
 
-1. [0.4.6 sürüm sayfasından](https://github.com/ariciyasin2-gif/MangaFlow/releases/tag/v0.4.6) **`MangaFlow-0.4.6.zip`** dosyasını indirin. ZIP yaklaşık 384 MB ve PaddleOCR ile OPUS-MT modellerini içerir.
+1. [0.4.9 sürüm sayfasından](https://github.com/ariciyasin2-gif/MangaFlow/releases/tag/v0.4.9) **`MangaFlow-0.4.9.zip`** dosyasını indirin. ZIP yaklaşık 384 MB ve PaddleOCR ile OPUS-MT modellerini içerir.
 2. ZIP'e sağ tıklayıp **Tümünü ayıkla** ile bir klasöre çıkartın (ör. `C:\MangaFlow`). Bu klasörü silmeyin; Chrome eklentiyi oradan çalıştırır.
 3. Chrome'da `chrome://extensions` (Edge'de `edge://extensions`) sayfasını açın, sağ üstten **Geliştirici modu**nu açın.
 4. **Paketlenmemiş öğe yükle**'ye tıklayıp çıkarttığınız, içinde `manifest.json` bulunan klasörü seçin.
@@ -90,7 +98,7 @@ npm run build
 
 `assets:install` paket içi WASM dosyalarını, PP-OCR ve OPUS modellerini hazırlar. Yaklaşık 600 MB veri indirir; kullanılan npm paketleri kilitlidir, indirmeler boyut/SHA-256 kontrolünden geçer. İndirmeler **geliştirme/paket hazırlama** sırasında yapılır. Çalışan eklenti uzaktan JavaScript veya model yüklemez. Node/npm yalnızca geliştirici kurulumunda gerekir.
 
-`dist/MangaFlow-0.4.6.zip` dosyasını çıkartın. Chrome'da `chrome://extensions`, Edge'de `edge://extensions` sayfasında geliştirici modunu açıp çıkarttığınız, `manifest.json` içeren klasörü **Paketlenmemiş öğe yükle** ile seçin. Manga bölümünde araç çubuğundaki MangaFlow simgesinden etkinleştirin.
+`dist/MangaFlow-0.4.9.zip` dosyasını çıkartın. Chrome'da `chrome://extensions`, Edge'de `edge://extensions` sayfasında geliştirici modunu açıp çıkarttığınız, `manifest.json` içeren klasörü **Paketlenmemiş öğe yükle** ile seçin. Manga bölümünde araç çubuğundaki MangaFlow simgesinden etkinleştirin.
 
 **Okuma → Yazı stilini eşleştir** seçeneği OCR satırlarının kalınlığını ve eğimini yaklaşık olarak çeviri kutularına uygular. Ayar mevcut kutuları anında biçimlendirir.
 
@@ -120,7 +128,7 @@ Chrome 138+ masaüstünde tarayıcının yerleşik **Translator API**'si kullan�
 ollama pull translategemma:4b
 ```
 
-Eklentide **TranslateGemma 4B** anahtarını açın ve tarayıcının istediği yerel erişim iznini değerlendirin. Ollama veya model hazır değilse önceki motor korunur. Varsayılan adres `http://127.0.0.1:11434`; **Gelişmiş → Ollama ayarları** bölümünden değiştirilebilir. Anahtar kapalıyken Ollama'ya istek yapılmaz. Görsel değil, yalnızca konuşma metni yerel servise gönderilir.
+Eklentide **TranslateGemma 4B** anahtarını açın ve tarayıcının istediği yerel erişim iznini değerlendirin. Ollama veya model hazır değilse önceki motor korunur. Varsayılan adres `http://127.0.0.1:11434`; **Gelişmiş → Ollama ayarları** bölümünden değiştirilebilir. Hibrit mod için **Çeviri motoru → Hibrit · OPUS-MT + TranslateGemma** seçin. Hibrit ve TranslateGemma modları kapalıyken çeviri için Ollama kullanılmaz. Görsel değil, yalnızca konuşma metni yerel servise gönderilir.
 
 Gerekirse Ollama'yı durdurup aynı terminal oturumunda yalnızca kendi eklenti kimliğinize izin vererek yeniden başlatın. PowerShell örneği:
 
@@ -135,7 +143,7 @@ Eklenti kimliği ayarlar ekranında ve tarayıcının eklenti ayrıntılarında 
 ## Modüller
 
 - `content.js`: gözlemciler, sınırlı görev kuyruğu, Pipeline ve IndexedDB.
-- `ocr-paddle.js`: PP-OCR motoru (DBNet algılama, CTC tanıma, satır birleştirme). Model sayfada ilk görsel görüldüğünde ön yüklenir. Boş (tek renkli) satır bantları algılamaya gönderilmez, tanıma benzer genişlikteki satırları birlikte çalıştırır; iptal her adım arasında denetlenir.
+- `ocr-paddle.js`: PP-OCR motoru (DBNet algılama, CTC tanıma, satır birleştirme). Model, OCR önbelleğinde bulunmayan bir görsel işlendiğinde yüklenir. Boş (tek renkli) satır bantları algılamaya gönderilmez, tanıma benzer genişlikteki satırları birlikte çalıştırır; iptal her adım arasında denetlenir.
 - `overlay-renderer.js`: ölçeklenen metin katmanı.
 - `translation-contract.js`, `translator.d.ts`: ortak çeviri arayüzü, sıralı balonlar, sözlük ve doğrulama.
 - `translator-providers.js`: OPUS ve Ollama sağlayıcıları.
@@ -143,7 +151,7 @@ Eklenti kimliği ayarlar ekranında ve tarayıcının eklenti ayrıntılarında 
 - `offscreen.js`, `translation-worker.js`, `service-worker.js`: motor yaşam döngüsü ve güvenli iletişim.
 - `tools/`: doğrulanmış varlık hazırlama, test ve paketleme araçları.
 
-OCR kayıtları çeviri motorlarından bağımsızdır. Çeviri önbelleği model kimliği/sürümü ve sözlükle ayrılır. Motorlar önceki konuşmaları kullanmaz. Sayı ve isim kontrolleri **anlam hatalarını kesin saptamaz**.
+OCR kayıtları çeviri motorlarından bağımsızdır. Çeviri önbelleği model kimliği/sürümü ve sözlükle ayrılır. Hibrit mod ve Claude bölüm hafızası kullanılan bağlamı da önbellek anahtarına dahil eder. Sayı ve isim kontrolleri **anlam hatalarını kesin saptamaz**.
 
 ## Testler ve katkı
 

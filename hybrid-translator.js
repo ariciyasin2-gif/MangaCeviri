@@ -1,0 +1,192 @@
+(function(root) {
+  'use strict';
+  const C = root.MangaFlowTranslation;
+  const REVISION = 'select-v3';
+  // Yalnızca tek anlamlı, tam ve olumlu geçmiş zaman kalıpları. İsim, zaman veya niteleyici eklenmişse modele bırak.
+  const transfer = {
+    'gave:to':'verdim', 'handed:to':'teslim ettim', 'sent:to':'gönderdim',
+    'passed:to':'uzattım', 'returned:to':'geri verdim', 'showed:to':'gösterdim',
+    'left:with':'bıraktım', 'entrusted:to':'emanet ettim', 'delivered:to':'teslim ettim',
+    'brought:to':'getirdim', 'lent:to':'ödünç verdim'
+  };
+  const phrases = new Map([
+    ["i'm all ears","Dinliyorum"],["long time no see","Uzun zamandır görüşmüyoruz"],
+    ["you're pulling my leg","Benimle dalga geçiyorsun"],["give me a break","Yapma artık"],
+    ["you've got to be kidding me","Şaka yapıyor olmalısın"],["over my dead body","Ancak cesedimi çiğneyerek"],
+    ["not on my watch","Ben buradayken olmaz"],["what a relief","Çok şükür"],
+    ["it's none of your business","Seni ilgilendirmez"],["that's easier said than done","Söylemesi kolay"],
+    ["it can't be helped","Yapacak bir şey yok"],["it's up to you","Karar senin"],
+    ["don't get me wrong","Beni yanlış anlama"],["don't mention it","Lafı bile olmaz"],
+    ["i owe you one","Sana bir iyilik borçluyum"],["it's a piece of cake","Çocuk oyuncağı"]
+  ]);
+  function localLine(balloon,dict) {
+    const s=balloon.text.trim().replace(/[’‘]/g,"'").toLowerCase();
+    if(C.terms(balloon.text,dict).length) return null;
+    const m=s.match(/^i (\w+) (it|them) (to|with) (him|her|them)([.!]?)$/);
+    if(m) {
+      const verb=transfer[m[1]+':'+m[3]];
+      if(verb && !(m[2]==='them' && m[4]==='them')) {
+        return (m[2]==='it'?'Onu ':'Onları ')+(m[4]==='them'?'onlara ':'ona ')+verb+(m[5]||'.');
+      }
+    }
+    const exact=phrases.get(s.replace(/[.!]$/,''));
+    return exact ? exact+(s.endsWith('!')?'!':'.') : null;
+  }
+  const pronoun=/\b(it|this|that|him|her|them|they)\b/i;
+  function needsPrior(request) {
+    const first=request.balloons[0];
+    return pronoun.test(first.text) && !localLine(first,C.protectedGlossary(request));
+  }
+  const check = signal => { if (signal?.aborted) throw new DOMException('İptal edildi','AbortError'); };
+  function identity(gemma) {
+    return {id:'hybrid', model:C.OPUS.model+' + '+gemma.model,
+      version:[REVISION,C.OPUS.version,gemma.version].join('|'), gemma};
+  }
+
+  // OPUS zor bir cümleyi zaten doğru çevirmiş olabilir. Uzunluk tek başına seçim nedeni değildir.
+  function risk(b, tr, dict) {
+    const s=b.text, words=s.match(/[a-z]+(?:'[a-z]+)?/gi)||[];
+    if (s.length>400 || words.length<2) return 0;
+    if (C.issue(tr,b,dict) || tr.toLowerCase()===s.toLowerCase()) return 5;
+    if (words.length>=6 && (tr.length<s.length*.39 || tr.length>s.length*2.5)) return 4;
+    if (/\b(?:it|that|this|them)\s+(?:to|with|for|from)\s+(?:him|her|them|us|me|you)\b/i.test(s)) {
+      const recipient=s.match(/\bto\s+(him|her|them)\b/i);
+      if(recipient && (recipient[1].toLowerCase()==='them'?/\bonlara\b/i:/\bona\b/i).test(tr))return 0;
+      return 4;
+    }
+    if (/\b(?:would|could|should|might|must)(?:n't)? have\b|\b(?:if only|as if|even though|unless|no matter|would rather|what if|had better|used to)\b/i.test(s)) return 3;
+    if (words.length>=14 && /\b(if|but|because|though|when|while|until|before|after|despite)\b/i.test(s)) return 2;
+    return 0;
+  }
+
+  function acceptable(candidate,b,dict,old,context) {
+    if(C.issue(candidate,b,dict) || /[\r\n]/.test(candidate)) return false;
+    const t=candidate.trim().toLowerCase();
+    const english=t.match(/\b(?:the|you|they|him|her|your|with|should|could|this|that|it|to|for|me|my|of|from|would|have|them|are|was|will)\b/gi)||[];
+    if (english.length>=2) return false;
+    if(t===b.text.trim().toLowerCase() || t===old?.trim().toLowerCase()) return false;
+    if(context && t===context.tr?.trim().toLowerCase()) return false;
+    if(/\byesterday\b/i.test(b.text) && !/(?:^|\s)dün(?:\s|$|[.,!?])/i.test(t))return false;
+    if(t.length > b.text.length*2.3+10 || t.length < b.text.length*.28) return false;
+    if (/\b(?:it|that|this|them)\s+(?:to|with|for|from)\s+(?:him|her|them)\b/i.test(b.text)
+      && !/\b(?:ona|ondan|onda|onunla|onlara|onlarda|onlardan|onlarla|onun)\b/i.test(t)) return false;
+    return true;
+  }
+
+  class HybridTranslator {
+    constructor({opus, describeGemma, refine}) {
+      this.opus=opus;
+      this.describeGemma=describeGemma;
+      this.refine=refine;
+      this.reviewCache=new Map();
+      this.opusCache=new Map();
+    }
+    clear() {
+      this.reviewCache.clear();
+      this.opusCache.clear();
+    }
+    remember(map,key,value) {
+      if(map.size>=256)map.delete(map.keys().next().value);
+      map.set(key,value);
+    }
+    async describe(options,signal) {
+      check(signal);
+      if(!options.ollamaEnabled)throw Error('Hibrit mod için yerel Ollama bağlantısını açın.');
+      try {
+        const gemma=await this.describeGemma(options,signal);
+        check(signal);
+        return {engine:identity(gemma), warnings:[]};
+      } catch(e) {
+        check(signal);
+        if(!options.allowOpusFallback)throw e;
+        return {engine:C.OPUS,warnings:['Hibrit modda TranslateGemma hazır değil. İzninizle OPUS-MT kullanılıyor. '+e.message]};
+      }
+    }
+    async translate(raw,options,expected,signal,onDraft) {
+      check(signal);
+      if(!options.ollamaEnabled || options.translationMode!=='hybrid')throw Error('Hibrit mod kapalı.');
+      const start=performance.now(), request=C.normalizeRequest(raw), {balloons,glossary}=request;
+      if(expected.id==='opus')return this.opus({balloons,glossary},signal);
+      const dict=C.protectedGlossary(request);
+      const keys=balloons.map(b=>JSON.stringify([C.OPUS.version,C.PROMPT_VERSION,b.text,C.terms(b.text,dict)]));
+      const fixed=balloons.map(b=>localLine(b,dict));
+      const values=fixed.map((line,i)=>line||this.opusCache.get(keys[i]));
+      const pending=new Map();
+      for(const [i,b] of balloons.entries())if(!values[i])pending.set(keys[i],b);
+      const misses=[...pending.values()];
+      const computed=new Map(), pendingKeys=[...pending.keys()],warnings=[];
+      const local=fixed.filter(Boolean).length;
+      const metrics={opus:misses.length,local,reused:balloons.length-local-misses.length,selected:0,revised:0,requests:0,reviewHits:0,context:0};
+      const snapshot=()=>values.map((v,i)=>v||computed.get(keys[i])||null);
+      const show=rows=>{
+        check(signal);
+        metrics.firstMs??=Math.round(performance.now()-start);
+        onDraft?.(rows);
+        check(signal);
+      };
+      // Aynı görselin bütün OPUS parçalarını bitirip ekranda göster. Gemma'ya bundan sonra geç.
+      if(misses.length && values.some(Boolean))show(snapshot());
+      for(let from=0;from<misses.length;from+=6) {
+        const part=misses.slice(from,from+6);
+        const fast=await this.opus({balloons:part,glossary},signal);
+        check(signal);
+        const lines=C.settle(fast.translations,{balloons:part,glossary});
+        for(const w of fast.warnings||[])if(!warnings.includes(w))warnings.push(w);
+        for(const [i,tr] of lines.entries()) {
+          const key=pendingKeys[from+i];
+          computed.set(key,tr);
+          if(!C.issue(tr,part[i],dict))this.remember(this.opusCache,key,tr);
+        }
+        if(from+part.length<misses.length)show(snapshot());
+      }
+      const translations=C.settle(snapshot(),request);
+      metrics.firstMs??=Math.round(performance.now()-start);
+      const batches=[];
+      for(let offset=0;offset<balloons.length;offset+=6) {
+        const picks=balloons.slice(offset,offset+6).map((b,j)=>{
+          const i=offset+j;
+          return {i,score:fixed[i]?0:risk(b,translations[i],dict)};
+        }).filter(p=>p.score).sort((a,b)=>b.score-a.score).slice(0,2).sort((a,b)=>a.i-b.i);
+        if(picks.length)batches.push(picks);
+        metrics.selected+=picks.length;
+      }
+      let fallback=false;
+      for(const picks of batches) {
+        show([...translations]);
+        // Bir önceki repliği yalnızca zamirli tek hedef için kullan. Türkçe geçmiş modele gitmez.
+        const first=picks[0].i, target=balloons[first];
+        const prior=first>0?{en:balloons[first-1].text,tr:translations[first-1]}:request.previous?.at(-1);
+        const context=picks.length===1 && prior?.tr && prior?.en && prior.en.length<=140 && pronoun.test(target.text)
+          && prior.en!==target.text ? prior : null;
+        const selected=picks.map(p=>balloons[p.i]);
+        try {
+          const key=JSON.stringify([expected.version,selected.map(b=>b.text),Object.entries(dict),context?.en]);
+          const cached=this.reviewCache.get(key);
+          const output=cached||await this.refine({balloons:selected,glossary},expected.gemma,context?.en,signal);
+          check(signal);
+          if(output.translations?.length!==picks.length)throw Error('TranslateGemma balon sayısı değişti.');
+          for(const [k,{i}] of picks.entries()) {
+            const tr=output.translations[k];
+            if(acceptable(tr,balloons[i],dict,translations[i],context)) {
+              translations[i]=tr.trim();
+              metrics.revised++;
+            }
+          }
+          if(!cached && output.translations.every((tr,i)=>!C.issue(tr,selected[i],dict)))this.remember(this.reviewCache,key,output);
+          metrics.requests+=cached?0:output.metrics?.requests||0;
+          metrics.reviewHits+=cached||output.metrics?.requests===0?1:0;
+          metrics.context+=output.metrics?.context||0;
+        } catch(e) {
+          check(signal);
+          if(!options.allowOpusFallback)throw e;
+          fallback=true;
+          warnings.push('Hibrit iyileştirme yapılamadı. İzninizle OPUS-MT sonucu korundu. '+e.message);
+          break;
+        }
+      }
+      metrics.elapsedMs=Math.round(performance.now()-start);
+      return {translations,engine:fallback&&!metrics.revised?C.OPUS:expected,skipCache:fallback,warnings,metrics};
+    }
+  }
+  root.MangaFlowHybrid={HybridTranslator,identity,risk,acceptable,localLine,needsPrior};
+})(globalThis);

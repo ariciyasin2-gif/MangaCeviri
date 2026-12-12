@@ -31,6 +31,41 @@ export class OllamaClient {
     if (expected && expected.version !== engine.version) throw Error('Ollama model sürümü değişti; çeviriyi yeniden başlatın.');
     return this.translateGemma(request, o, engine, performance.now(), signal);
   }
+  // Hibrit yalnızca seçilen satırları gözden geçirir. Eksik satırda ek üretim isteği başlatmaz.
+  reviewInput(raw,engine,context) {
+    const Ctx=C.normalizeRequest(raw);
+    const lines=Ctx.balloons.map(b=>b.text.replace(/\s+/g,' '));
+    if(lines.length>2 || lines.join('\n').length>810)throw Error('Hibrit istek sınırı aşıldı.');
+    const previous=lines.length===1 && typeof context==='string' && context.length<=140 ? context.replace(/\s+/g,' ').trim() : '';
+    const input=previous?[previous,...lines]:lines;
+    // İki hedef ile bir bağlam + bir hedef aynı metni içerse bile çıktı boyutları farklıdır.
+    const key=JSON.stringify(['hybrid-v2',engine.version,previous,lines]);
+    return {key,input,previous};
+  }
+  cachedReview(raw,engine,context){
+    const {key}=this.reviewInput(raw,engine,context),cached=this.memo.get(key);
+    return cached ? {...cached,metrics:{...cached.metrics,requests:0}} : null;
+  }
+  async refine(raw,settings,signal,expected,context) {
+    const engine=await this.describe(settings,signal);
+    if(expected.version!==engine.version)throw Error('TranslateGemma sürümü değişti. Çeviriyi yenileyin.');
+    const {key,input,previous}=this.reviewInput(raw,engine,context);
+    const cached=this.cachedReview(raw,engine,context);
+    if(cached)return cached;
+    const answer=await this.json(settings.ollamaEndpoint,'/api/chat',{
+      model:engine.model,stream:false,keep_alive:(globalThis.navigator?.deviceMemory||4)<=8?0:'2m',
+      messages:[{role:'user',content:C.gemmaPrompt(input.join('\n'))}],
+      options:{temperature:0,seed:42,num_ctx:2048,num_predict:Math.min(512,64+Math.ceil(input.join('').length*.85))}
+    },signal);
+    signal?.throwIfAborted();
+    const output=String(answer.message?.content||'').trim().split(/\n+/).map(line=>line.trim()).filter(Boolean);
+    if(answer.done===false || answer.done_reason==='length'||output.length!==input.length)
+      throw Error('TranslateGemma yanıtı eksik veya satır sayısı değişti.');
+    const result={translations:output.slice(previous?1:0),metrics:{requests:1,context:Number(!!previous)}};
+    this.memo.set(key,result);
+    if(this.memo.size>256)this.memo.delete(this.memo.keys().next().value);
+    return result;
+  }
   /** TranslateGemma: balonlar tek istekte, satır satır çevrilir (istem bir kez okunur). Satır sayısı tutmazsa hepsi, doğrulanamayan
    *  satır varsa yalnızca o balon ayrıca çevrilir. Ad/sözlük koruması Chrome çevirisiyle ortaktır (translateBalloon). */
   async translateGemma(request, o, engine, started, signal) {
