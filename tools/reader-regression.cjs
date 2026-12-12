@@ -101,6 +101,182 @@ async function offscreenCount(popup) {
   return popup.evaluate(async () => (await chrome.runtime.getContexts({contextTypes: ['OFFSCREEN_DOCUMENT']})).length);
 }
 
+// Kutu yerleşimi, içerik betiğinin çalışmadığı boş sayfalarda gerçek Chromium düzeni ve yazı tipleriyle sınanır.
+async function checkOverlayLayout(browser) {
+  const renderer = await fs.readFile(path.join(source, 'overlay-renderer.js'), 'utf8');
+  const open = async (body, head = '') => {
+    const page = await browser.newPage();
+    await page.setViewportSize({width: 1000, height: 800});
+    await page.setContent(`<!doctype html><html><head><style>body{margin:0}</style>${head}</head><body>${body}</body></html>`);
+    await page.addScriptTag({content: renderer});
+    await page.evaluate(() => {
+      window.edits = [];
+      window.R = new MangaFlowOverlay.OverlayRenderer({onEdit: (img, bubble, index, value) => edits.push(value)});
+      window.settle = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      window.place = async (selector, width, height, bubbles) => {
+        const img = document.querySelector(selector);
+        if (!img.src) {
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          img.src = canvas.toDataURL();
+          await img.decode();
+        }
+        R.render(img, bubbles.map(([x, y, w, h, tr, text = 'HEY'], i) => ({id: selector + i, box: {x, y, w, h}, text, tr, bg: '#ffffff', fg: '#111111', confidence: 99})));
+        // Geç gelen görünürlük/boyut bildirimi, sınanan değişiklikten sonra kutuyu tesadüfen yerine taşımasın:
+        // katman 400 ms boyunca hiç yeniden konumlanmayana kadar beklenir.
+        if (!R.quiet) {
+          const schedule = R.schedule.bind(R);
+          R.schedule = () => { R.last = performance.now(); return schedule(); };
+          R.quiet = true;
+        }
+        R.last = performance.now();
+        while (!R.visible.has(img) || performance.now() - R.last < 400) await new Promise(resolve => setTimeout(resolve, 50));
+        await settle();
+        return img;
+      };
+      window.overflows = d => d.scrollWidth > d.clientWidth + 1 || d.scrollHeight > d.clientHeight + 1;
+      // Kutu merkezinin çizilen görseldeki yerinden sapması (expect: rect => [x, y]).
+      window.drift = (selector, index, expect) => {
+        const img = document.querySelector(selector), box = R.layers.get(img).spans[index].getBoundingClientRect();
+        const [x, y] = (0, eval)(expect)(img.getBoundingClientRect());
+        return [box.left + box.width / 2 - x, box.top + box.height / 2 - y];
+      };
+    });
+    return page;
+  };
+  const aligned = async (page, name, selector, expect, index = 0) => {
+    const arg = {selector, expect, index};
+    try {
+      await page.waitForFunction(({selector, expect, index}) => drift(selector, index, expect).every(v => Math.abs(v) <= 1), arg, {timeout: 3000});
+    } catch {
+      throw Error(`${name}: kutu kaydı ${JSON.stringify(await page.evaluate(({selector, expect, index}) => drift(selector, index, expect), arg))}`);
+    }
+  };
+
+  let page = await open('<img id=p style="display:block;margin:20px;width:800px;height:600px">');
+  const boxes = await page.evaluate(async () => {
+    const img = await place('#p', 800, 600, [
+      [.1, .1, .1, .04, 'Bunu gerçekten yapabileceğimizi düşünüyor musun?', 'NO WAY!'],
+      [.3, .1, .1, .05, 'Hey!', 'HEY!'],
+      [.5, .1, .06, .25, 'Anlayamıyorum', 'I GET IT'],
+      [0, .5, .1, .04, 'Bekle beni, hemen geliyorum!', 'WAIT!'],
+      [.7, .5, .15, .04, 'Evet\nHayır', 'YES'],
+      [.9, .96, .1, .04, 'Dur!', 'STOP!']
+    ]);
+    const p = img.getBoundingClientRect();
+    return R.layers.get(img).spans.map(d => {
+      const r = d.getBoundingClientRect();
+      return {text: d.textContent, size: parseFloat(getComputedStyle(d).fontSize), rect: [r.left, r.top, r.right, r.bottom], clipped: overflows(d),
+        inside: r.left >= p.left - 0.5 && r.top >= p.top - 0.5 && r.right <= p.right + 0.5 && r.bottom <= p.bottom + 0.5};
+    });
+  });
+  for (const box of boxes) assert.ok(!box.clipped && box.inside, JSON.stringify(box));
+  for (const i of [0, 2, 3]) assert.ok(boxes[i].size >= 10, 'Okunaksız boyut: ' + JSON.stringify(boxes[i]));
+  for (const a of boxes) for (const b of boxes) {
+    if (a !== b) assert.ok(a.rect[2] <= b.rect[0] || b.rect[2] <= a.rect[0] || a.rect[3] <= b.rect[1] || b.rect[3] <= a.rect[1], 'Kutular üst üste: ' + JSON.stringify([a, b]));
+  }
+  assert.equal(await page.evaluate(() => document.elementFromPoint(700, 500)?.id), 'p', 'Katman görsele tıklamayı yuttu');
+  // Genişlik taranır: ölçülenden bir piksel geniş çıkan satır tarayıcıda alt satıra düşer ve kutudan taşar.
+  const sweep = await page.evaluate(async () => {
+    const out = [];
+    for (let w = 0.08; w < 0.3; w += 0.004) {
+      const d = R.layers.get(await place('#p', 800, 600, [[.1, .1, w, .06, 'Şimdi gerçekten gitmemiz gerekiyor, yoksa çok geç kalacağız!']])).spans[0];
+      if (overflows(d)) out.push({w, size: getComputedStyle(d).fontSize, client: [d.clientWidth, d.clientHeight], scroll: [d.scrollWidth, d.scrollHeight]});
+    }
+    return out;
+  });
+  assert.deepEqual(sweep, [], 'Ölçülen metin kutuya sığmadı');
+  // Ölçüm tutmasa da (ör. yazı tipi sonradan değişti) uzun kelime kutunun içinde kırılır ve metnin başı görünür kalır.
+  const forced = await page.evaluate(async () => {
+    const d = R.layers.get(await place('#p', 800, 600, [[.5, .1, .06, .1, 'Anlayamıyorum']])).spans[0];
+    d.style.setProperty('font-size', '40px', 'important');
+    return {wide: d.scrollWidth > d.clientWidth + 1, top: d.firstChild.getBoundingClientRect().top - d.getBoundingClientRect().top};
+  });
+  assert.ok(!forced.wide && forced.top >= -0.5, 'Taşan metin kesildi: ' + JSON.stringify(forced));
+  // Düzenleme yumuşak tiresiz metinle açılır; kaydedilen düzeltmeye görünmez tire karışmaz.
+  await page.evaluate(() => place('#p', 800, 600, [[.5, .1, .06, .25, 'Anlayamıyorum', 'I GET IT']]));
+  const editable = page.locator('#mangaflow-root > div > div').first();
+  assert.ok((await editable.textContent()).includes('­'), 'Uzun kelime hecelenmedi');
+  await editable.dblclick();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type('!');
+  await page.keyboard.press('Enter');
+  assert.deepEqual(await page.evaluate(() => edits), ['Anlayamıyorum!']);
+  await page.close();
+
+  page = await open('<img id=p style="display:block;margin:20px;width:400px;height:300px">', '<style>div{padding:12px!important}span{font-size:30px!important}</style>');
+  const hostile = await page.evaluate(async () => {
+    const d = R.layers.get(await place('#p', 400, 300, [[.1, .1, .3, .06, 'Merhaba dostum!']])).spans[0];
+    return {clipped: overflows(d), size: getComputedStyle(d.firstChild).fontSize};
+  });
+  assert.ok(!hostile.clipped, 'Sitenin !important kuralları kutuyu taşırdı: ' + JSON.stringify(hostile));
+  await page.close();
+
+  page = await open('<img id=p style="display:block;margin:30px;padding:20px 10px 5px 30px;border:7px solid #333;width:400px;height:300px">');
+  await page.evaluate(() => place('#p', 400, 300, [[.45, .45, .1, .1, 'Evet']]));
+  await aligned(page, 'Kenarlık ve iç boşluk', '#p', 'r => [r.left + 37 + 200, r.top + 27 + 150]');
+  await page.close();
+
+  page = await open('<div style="transform:scale(.5);transform-origin:0 0"><img id=p style="display:block;padding:20px 20px 20px 40px;border:10px solid #333;width:400px;height:300px"></div>');
+  await page.evaluate(() => place('#p', 400, 300, [[.45, .45, .1, .1, 'Evet']]));
+  await aligned(page, 'Ölçekli görsel', '#p', 'r => [r.left + 25 + 100, r.top + 15 + 75]');
+  await page.close();
+
+  page = await open('<img id=p style="display:block;width:600px;height:600px;object-fit:contain">');
+  await page.evaluate(() => place('#p', 400, 200, [[.2, .2, .1, .1, 'Evet']]));
+  const letterbox = 'r => [r.left + 150, r.top + (r.height - 300) / 2 + 75]';
+  await aligned(page, 'object-fit: contain', '#p', letterbox);
+  await page.evaluate(() => { document.querySelector('#p').style.height = '500px'; });
+  await aligned(page, 'object-fit: contain, öğe yüksekliği değişti', '#p', letterbox);
+  await page.close();
+
+  page = await open('<img id=p style="display:block;width:300px;height:300px;object-fit:cover;object-position:0 0">');
+  await page.evaluate(() => place('#p', 400, 200, [[.1, .4, .1, .2, 'Evet']]));
+  await aligned(page, 'px object-position', '#p', 'r => [r.left + 90, r.top + 150]');
+  await page.close();
+
+  page = await open('<div id=shift></div><img id=p style="display:block;width:400px;height:300px">');
+  await page.evaluate(() => place('#p', 400, 300, [[.45, .45, .1, .1, 'Evet']]));
+  await page.evaluate(() => { document.querySelector('#shift').style.height = '37px'; });
+  await aligned(page, 'Görselin üstündeki içerik büyüdü', '#p', 'r => [r.left + 200, r.top + 150]');
+  await page.close();
+
+  page = await open('<div id=slide style="transition:transform 60ms linear"><img id=p style="display:block;width:400px;height:300px"></div>');
+  await page.evaluate(() => place('#p', 400, 300, [[.45, .45, .1, .1, 'Evet']]));
+  // Geçiş bitmeden bakılırsa görsel henüz kaymamıştır; eski yerindeki kutu da hizalı görünür.
+  const moved = await page.evaluate(() => new Promise(resolve => {
+    const slide = document.querySelector('#slide');
+    slide.addEventListener('transitionend', () => resolve(document.querySelector('#p').getBoundingClientRect().left), {once: true});
+    slide.style.transform = 'translateX(50px)';
+  }));
+  assert.equal(moved, 50);
+  await aligned(page, 'Kaydırma geçişi', '#p', 'r => [r.left + 200, r.top + 150]');
+  await page.close();
+
+  page = await open('<img id=p style="display:block;width:400px;height:300px">', '<style>html{position:relative;margin-top:25px}</style>');
+  await page.evaluate(() => place('#p', 400, 300, [[.45, .45, .1, .1, 'Evet']]));
+  await aligned(page, 'Konumlandırılmış, kenar boşluklu <html>', '#p', 'r => [r.left + 200, r.top + 150]');
+  await page.close();
+
+  const scroller = '<div id=top style="height:120px">top</div><div id=s style="height:300px;overflow:auto"><div style="height:100px"></div><img id=p style="display:block;width:400px;height:600px"><div style="height:600px"></div></div>';
+  page = await open(scroller);
+  await page.evaluate(() => place('#p', 400, 600, [[.45, .3, .1, .04, 'Evet']]));
+  await page.evaluate(() => { document.querySelector('#s').scrollTop = 150; });
+  await aligned(page, 'İç kaydırma kabı', '#p', 'r => [r.left + 200, r.top + 192]');
+  await page.close();
+
+  page = await open(scroller);
+  const hits = await page.evaluate(async () => {
+    document.querySelector('#s').scrollTop = 150;
+    const img = await place('#p', 400, 600, [[.45, .05, .1, .04, 'Evet'], [.45, .4, .1, .04, 'Hayır']]);
+    const at = d => { const r = d.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return hit?.closest('#mangaflow-root') ? 'overlay' : hit?.id; };
+    return R.layers.get(img).spans.map(at);
+  });
+  assert.deepEqual(hits, ['top', 'overlay'], 'Katman kaydırma kabının dışına taştı');
+  await page.close();
+}
+
 async function main() {
   const work = await fs.mkdtemp(path.join(os.tmpdir(), 'mangaflow-global-toggle-'));
   let browser, server;
@@ -114,6 +290,8 @@ async function main() {
       args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
     });
     browser.on('weberror', error => console.error('Sayfa hatası:', error.error().message));
+    await checkOverlayLayout(browser);
+    console.log('PASS Kutular okunaklı, kesilmeden ve görselle hizalı (kenarlık, object-fit, kaydırma kabı, kayma, geçiş).');
     const worker = browser.serviceWorkers()[0] || await browser.waitForEvent('serviceworker');
     const popup = await browser.newPage();
     await popup.goto(new URL('popup/popup.html', worker.url()).href);
