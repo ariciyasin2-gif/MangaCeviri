@@ -1,6 +1,6 @@
 {
   "name": "mangaflow",
-  "version": "0.4.9",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "description": "PaddleOCR ile İngilizce manga metinlerini okuyup yerel olarak Türkçeye çeviren Manifest V3 eklentisi",
@@ -9,7 +9,7 @@
     "node": ">=24 <27"
   },
   "scripts": {
-    "test": "node tools/core-test.cjs && node tools/translation-test.cjs && node tools/chrome-translator-test.cjs && node --test tools/repository.test.mjs tools/ocr-paddle.test.mjs tools/claude-client.test.mjs tools/chapter-memory.test.mjs tools/hybrid.test.mjs tools/gemma-efficiency.test.mjs tools/text-style.test.mjs tools/text-ink.test.mjs tools/font-matcher.test.mjs",
+    "test": "node tools/core-test.cjs && node tools/translation-test.cjs && node tools/chrome-translator-test.cjs && node --test tools/repository.test.mjs tools/ocr-paddle.test.mjs tools/claude-client.test.mjs tools/chapter-memory.test.mjs tools/hybrid.test.mjs tools/gemma-efficiency.test.mjs tools/text-style.test.mjs tools/text-ink.test.mjs tools/font-matcher.test.mjs tools/overlay.test.mjs tools/reliability.test.mjs",
     "check": "node tools/check.mjs",
     "assets:install": "node tools/setup-assets.mjs",
     "test:assets": "node tools/assets-test.cjs",
@@ -19,6 +19,8 @@
     "build": "node tools/build.mjs",
     "package:source": "node tools/package-source.mjs",
     "test:ui": "node tools/gemma-ui-test.cjs",
+    "test:reader": "node tools/reader-regression.cjs",
+    "test:reading": "node tools/reading-session.cjs",
     "test:toggle": "node tools/global-toggle.test.cjs"
   },
   "devDependencies": {

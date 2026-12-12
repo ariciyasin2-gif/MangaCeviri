@@ -84,3 +84,12 @@ test('Aynı yüzü gösteren farklı adaylar arasında güvenilir bir tercih yap
   GlobalFonts.registerFromPath(fileURLToPath(url), alias);
   assert.equal(match([sample], [aliases[0], alias]), null);
 });
+
+test('Eşleştirici cihazda bulunan ek yerel font adaylarını da değerlendirir', () => {
+  const file = new URL('../assets/fonts/Bangers-Regular.woff2', import.meta.url);
+  const family = 'MangaFlow Local System Candidate';
+  assert.ok(GlobalFonts.registerFromPath(fileURLToPath(file), family));
+  globalThis.MangaFlowFonts = {systemCandidates: () => [{name: family, family, system: true}]};
+  try { assert.equal(match([line(family, 'SHADOWS RISE AGAIN')], []), family); }
+  finally { delete globalThis.MangaFlowFonts; }
+});

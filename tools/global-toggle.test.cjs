@@ -66,11 +66,11 @@ async function prepareExtension(directory) {
   await fs.writeFile(worker,workerCode.replace('new ClaudeClient()',`new ClaudeClient(async (_,opts)=>{
     const body=JSON.parse(opts.body), input=JSON.parse(body.messages[0].content[0].text);
     (globalThis.fixtureCalls??=[]).push(input);
+    if(globalThis.fixtureFail)return Response.json({type:'error',error:{type:'api_error',message:'fixture failure'}},{status:500});
     const translations=input.balloons.map(b=>({id:b.id,text:'Merhaba dostum!'}));
     return Response.json({content:[{type:'text',text:JSON.stringify({translations})}]});
   })`));
-  manifest.content_scripts = [{matches: [LOCAL_SITE], run_at: 'document_idle',
-    js: ['translation-contract.js', 'chrome-translator.js', 'manga-fonts.js', 'font-matcher.js', 'overlay-renderer.js', 'hybrid-translator.js','chapter-memory.js', 'content.js']}];
+  manifest.content_scripts = [];
   await fs.writeFile(manifestFile, JSON.stringify(manifest));
   await fs.writeFile(path.join(directory, 'offscreen.js'), fakeOffscreen);
 }
@@ -121,6 +121,23 @@ async function main() {
     const popup = await browser.newPage();
     await popup.goto(new URL('popup/popup.html', worker.url()).href);
     await waitForToggle(popup, true);
+    const beforeOptIn = await worker.evaluate(() => chrome.scripting.getRegisteredContentScripts());
+    assert.deepEqual(beforeOptIn, []);
+    const unlisted = await browser.newPage();
+    await unlisted.goto(site + '/not-enabled');
+    await expectNoOverlay(unlisted);
+    await unlisted.close();
+    await worker.evaluate(origin => chrome.storage.local.set({'mangaflow.readerOrigins':[origin]}), site);
+    const registered = await worker.evaluate(async()=>{
+      for(let i=0;i<100;i++){
+        const scripts=await chrome.scripting.getRegisteredContentScripts();
+        if(scripts.some(s=>s.id==='mangaflow-sites')) return scripts;
+        await new Promise(resolve=>setTimeout(resolve,50));
+      }
+      throw Error('Okuma sitesi kaydı oluşmadı.');
+    });
+    assert.deepEqual(registered.flatMap(s => s.matches), ['http://127.0.0.1/*']);
+    console.log('PASS Eski geniş izin tek başına sayfayı etkinleştirmez; yalnızca açıkça kaydedilen okuma kökeni otomatikleşir.');
     const openTab = async pathname => {
       const tab = await browser.newPage();
       await tab.goto(site + pathname);
@@ -222,6 +239,31 @@ async function main() {
     assert.equal((await calls()).at(-1).glossary.Jinwoo,undefined);
     assert.equal((await calls()).at(-1).previous_dialogue,undefined);
     console.log('PASS Seri sözlüğü sonraki bölüme aktarıldı. Diğer seri ve yeni bölümün konuşmaları ayrı kaldı.');
+
+    const otherTab = await worker.evaluate(async url=>(await chrome.tabs.query({})).find(t=>t.url===url).id,other.url());
+    const sendOther = message => worker.evaluate(({tabId,message})=>chrome.tabs.sendMessage(tabId,message),{tabId:otherTab,message});
+    const count = async () => (await calls()).length;
+    const settle = async ms => { await other.mouse.wheel(0,40); await other.waitForTimeout(ms); await other.mouse.wheel(0,-40); };
+    let before = await count();
+    assert.ok((await sendOther({type:'clearCache'})).ok);
+    await settle(2500);
+    assert.equal(await count(), before, 'Önbellek temizliği Claude isteğini kendiliğinden yeniden başlattı.');
+    assert.ok((await sendOther({type:'getStatus'})).status.warnings.some(w=>/Önbellek temizlendi/.test(w)));
+    await sendOther({type:'translateNow'});
+    await expectTranslation(other);
+    assert.equal(await count(), before + 1);
+    console.log('PASS Claude modunda önbellek temizliği ücretli isteği kendiliğinden tekrarlamaz; elle çeviri yeniden başlatır.');
+
+    await worker.evaluate(()=>{ globalThis.fixtureFail = true; });
+    before = await count();
+    await other.evaluate(()=>{ const img = new Image(800,600); img.src = '/fails.png'; document.body.append(img); img.scrollIntoView(); });
+    await other.waitForFunction(()=>true);
+    for (let i = 0; i < 100 && await count() === before; i++) await other.waitForTimeout(100);
+    assert.equal(await count(), before + 1);
+    await settle(7500);
+    assert.equal(await count(), before + 1, 'Başarısız Claude isteği kendiliğinden yeniden gönderildi.');
+    assert.ok((await sendOther({type:'getStatus'})).status.warnings.some(w=>/Claude çevirisi tamamlanamadı/.test(w)));
+    console.log('PASS Başarısız Claude isteği otomatik olarak yeniden gönderilmez.');
   } finally {
     try {
       await browser?.close();

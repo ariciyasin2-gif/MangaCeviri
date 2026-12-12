@@ -1,7 +1,7 @@
 (function(root) {
   'use strict';
   const C = root.MangaFlowTranslation;
-  const REVISION = 'select-v3';
+  const REVISION = 'select-v4';
   // Yalnızca tek anlamlı, tam ve olumlu geçmiş zaman kalıpları. İsim, zaman veya niteleyici eklenmişse modele bırak.
   const transfer = {
     'gave:to':'verdim', 'handed:to':'teslim ettim', 'sent:to':'gönderdim',
@@ -19,7 +19,7 @@
     ["don't get me wrong","Beni yanlış anlama"],["don't mention it","Lafı bile olmaz"],
     ["i owe you one","Sana bir iyilik borçluyum"],["it's a piece of cake","Çocuk oyuncağı"]
   ]);
-  function localLine(balloon,dict) {
+  function localLine(balloon,dict,history=[]) {
     const s=balloon.text.trim().replace(/[’‘]/g,"'").toLowerCase();
     if(C.terms(balloon.text,dict).length) return null;
     const m=s.match(/^i (\w+) (it|them) (to|with) (him|her|them)([.!]?)$/);
@@ -29,13 +29,19 @@
         return (m[2]==='it'?'Onu ':'Onları ')+(m[4]==='them'?'onlara ':'ona ')+verb+(m[5]||'.');
       }
     }
+    // Önceki balon birebir anlamı destekliyorsa deyim kısayoluna başvurma.
+    const recent=history.join(' ');
+    if ((/piece of cake/.test(s) && /\b(?:cake|eat|dessert|slice|bake|birthday)\b/i.test(recent))
+      || (/give me a break/.test(s) && /\b(?:rest|tired|work|shift|minute|pause)\b/i.test(recent))
+      || (/pulling my leg/.test(s) && /\b(?:foot|leg|ankle|hurt|pain|grab)\b/i.test(recent))
+      || (/don.t mention it/.test(s) && /\b(?:secret|tell|promise|hide)\b/i.test(recent))) return null;
     const exact=phrases.get(s.replace(/[.!]$/,''));
     return exact ? exact+(s.endsWith('!')?'!':'.') : null;
   }
   const pronoun=/\b(it|this|that|him|her|them|they)\b/i;
   function needsPrior(request) {
-    const first=request.balloons[0];
-    return pronoun.test(first.text) && !localLine(first,C.protectedGlossary(request));
+    const dict=C.protectedGlossary(request);
+    return request.balloons.some(balloon=>/piece of cake|give me a break|pulling my leg|don.t mention it/i.test(balloon.text)||pronoun.test(balloon.text)&&!localLine(balloon,dict));
   }
   const check = signal => { if (signal?.aborted) throw new DOMException('İptal edildi','AbortError'); };
   function identity(gemma) {
@@ -65,7 +71,12 @@
     const english=t.match(/\b(?:the|you|they|him|her|your|with|should|could|this|that|it|to|for|me|my|of|from|would|have|them|are|was|will)\b/gi)||[];
     if (english.length>=2) return false;
     if(t===b.text.trim().toLowerCase() || t===old?.trim().toLowerCase()) return false;
-    if(context && t===context.tr?.trim().toLowerCase()) return false;
+    if(Array.isArray(context) && context.some(line=>String(line).trim().toLowerCase()===t))return false;
+    if(C.splitSentences(candidate).length>C.splitSentences(b.text).length) return false;
+    // Sansür veya serbest özet yerine kaynakta olmayan zaman/olay eklerini reddet.
+    if (/(?:^|\s)yarın(?:\s|$|[.,!?])/i.test(t) && !/\btomorrow\b/i.test(b.text)) return false;
+    if (/(?:^|\s)dün(?:\s|$|[.,!?])/i.test(t) && !/\byesterday\b/i.test(b.text)) return false;
+    if (/\b(?:sonra|ardından)\b/i.test(t) && !/\b(?:after|then|later|next)\b/i.test(b.text)) return false;
     if(/\byesterday\b/i.test(b.text) && !/(?:^|\s)dün(?:\s|$|[.,!?])/i.test(t))return false;
     if(t.length > b.text.length*2.3+10 || t.length < b.text.length*.28) return false;
     if (/\b(?:it|that|this|them)\s+(?:to|with|for|from)\s+(?:him|her|them)\b/i.test(b.text)
@@ -85,6 +96,7 @@
       this.reviewCache.clear();
       this.opusCache.clear();
     }
+    clearCache() { this.clear(); }
     remember(map,key,value) {
       if(map.size>=256)map.delete(map.keys().next().value);
       map.set(key,value);
@@ -109,7 +121,7 @@
       if(expected.id==='opus')return this.opus({balloons,glossary},signal);
       const dict=C.protectedGlossary(request);
       const keys=balloons.map(b=>JSON.stringify([C.OPUS.version,C.PROMPT_VERSION,b.text,C.terms(b.text,dict)]));
-      const fixed=balloons.map(b=>localLine(b,dict));
+      const fixed=balloons.map((b,i)=>localLine(b,dict,[...(request.previous||[]).map(r=>r.en), ...balloons.slice(Math.max(0,i-3),i).map(x=>x.text)].slice(-3)));
       const values=fixed.map((line,i)=>line||this.opusCache.get(keys[i]));
       const pending=new Map();
       for(const [i,b] of balloons.entries())if(!values[i])pending.set(keys[i],b);
@@ -153,16 +165,16 @@
       let fallback=false;
       for(const picks of batches) {
         show([...translations]);
-        // Bir önceki repliği yalnızca zamirli tek hedef için kullan. Türkçe geçmiş modele gitmez.
+        // Son üç İngilizce replik; mevcut sayfadan ve request.previous'tan beslenir.
         const first=picks[0].i, target=balloons[first];
-        const prior=first>0?{en:balloons[first-1].text,tr:translations[first-1]}:request.previous?.at(-1);
-        const context=picks.length===1 && prior?.tr && prior?.en && prior.en.length<=140 && pronoun.test(target.text)
-          && prior.en!==target.text ? prior : null;
+        const current=balloons.slice(Math.max(0,first-3),first).map(b=>b.text);
+        const history=(request.previous||[]).slice(-3).map(row=>row.en);
+        const context=[...history,...current].filter((line,i,all)=>typeof line==='string'&&line.trim()&&line.trim()!==target.text&&all.indexOf(line)===i).slice(-3).map(line=>line.trim());
         const selected=picks.map(p=>balloons[p.i]);
         try {
-          const key=JSON.stringify([expected.version,selected.map(b=>b.text),Object.entries(dict),context?.en]);
+          const key=JSON.stringify([expected.version,selected.map(b=>b.text),Object.entries(dict),context]);
           const cached=this.reviewCache.get(key);
-          const output=cached||await this.refine({balloons:selected,glossary},expected.gemma,context?.en,signal);
+          const output=cached||await this.refine({balloons:selected,glossary},expected.gemma,context.length?context:null,signal);
           check(signal);
           if(output.translations?.length!==picks.length)throw Error('TranslateGemma balon sayısı değişti.');
           for(const [k,{i}] of picks.entries()) {

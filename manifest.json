@@ -1,7 +1,8 @@
 {
   "manifest_version": 3,
   "name": "MangaFlow",
-  "version": "0.4.9",
+  "version": "0.5.0",
+  "version_name": "0.5.0-rc.1",
   "description": "İngilizce manga görsellerini aşağı kaydırdıkça Türkçeye çevirir.",
   "minimum_chrome_version": "116",
   "permissions": [

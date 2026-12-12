@@ -38,6 +38,18 @@ function cancelTranslation(requestId,hard,job){void chrome.runtime.sendMessage({
 if(!hard){if(job){tw?.postMessage({op:'cancel',id:job});const p=pending.get(job);pending.delete(job);p?.reject(new DOMException('İptal edildi','AbortError'));}return;}
 tw?.terminate();for(const p of pending.values())p.reject(new DOMException('İptal edildi','AbortError'));pending.clear();tw=null;}
 chrome.runtime.onMessage.addListener((m,s,reply)=>{if(m.target!=='engine')return false;
+if(m.op==='clearEngineCache'){
+  // Diğer sekmedeki devam eden işi yarıda kesmeden OPUS belleğini de boşalt.
+  const clear = lanes.tr.catch(()=>{}).then(()=>{
+    clearTimeout(idle);
+    tw?.terminate();
+    tw = null;
+    state = 'Çeviri önbelleği temizlendi';
+  });
+  lanes.tr = clear;
+  clear.then(()=>reply({ok:true}),err=>reply({ok:false,error:err.message}));
+  return true;
+}
 if(m.op==='state'){reply({ok:true,result:state});return false;}
 if(m.op==='cancel'){jobs.get(m.requestId)?.abort();reply({ok:true});return false;}
 if(!['ocr','warmupOcr','warmup','translate','describe','hybridReview'].includes(m.op)){reply({ok:false,error:'Bilinmeyen motor işlemi'});return false;}

@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseCharacterDict, ctcDecode, dbBoxes, mergeLines, activeBands, planRecognition, separateLines, recognizeImage, PADDLE_DEFAULTS } from '../ocr-paddle.js';
+import { parseCharacterDict, ctcDecode, dbBoxes, mergeLines, activeBands, planRecognition, separateLines, recognizeImage, PADDLE_DEFAULTS, maxPixelsForDevice } from '../ocr-paddle.js';
+
+test('cihaz belleği için OCR piksel sınırı belirlenir; bilinmeyen bellek temkinli kalır', () => {
+  assert.equal(maxPixelsForDevice(2), 16_000_000);
+  assert.equal(maxPixelsForDevice(4), 32_000_000);
+  assert.equal(maxPixelsForDevice(8), 64_000_000);
+  assert.equal(maxPixelsForDevice(16), 96_000_000);
+  assert.equal(maxPixelsForDevice(undefined), 16_000_000);
+});
 
 test('PP-OCR sözlüğü inference.yml içinden okunur (tek tırnak kaçışı dahil)', () => {
   const yml = "PostProcess:\n  name: CTCLabelDecode\n  character_dict:\n" + ['a', 'b', "''''", "'!'", ':', 'c', 'd', 'e', 'f', 'g', 'h'].map(v => '  - ' + v).join('\n') + '\nPreProcess:\n';

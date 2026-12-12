@@ -165,7 +165,9 @@
     }).filter(Boolean);
     if (!usable.length) return null;
     const scores = new Map();
-    for (const choice of candidates.slice(0, 12)) {
+    const installed = globalThis.MangaFlowFonts?.systemCandidates?.() || [];
+    const choices = [...candidates, ...installed.filter(font => !candidates.some(choice => (typeof choice === 'string' ? choice : choice.family) === font.family))];
+    for (const choice of choices.slice(0, 12)) {
       const candidate = typeof choice === "string" ? {family: choice} : choice;
       let score = 0;
       for (const {text, model} of usable) {

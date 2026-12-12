@@ -41,7 +41,7 @@ function friendly(status, message) {
 }
 
 export class ClaudeClient {
-  constructor(fetcher = (...a) => globalThis.fetch(...a)) { this.fetcher = fetcher; this.noFormat = false; }
+  constructor(fetcher = (...a) => globalThis.fetch(...a)) { this.fetcher = fetcher; this.noFormat = new Set(); }
   async call(key, body, signal) {
     const timeout = AbortSignal.timeout(90000);
     let response;
@@ -62,7 +62,7 @@ export class ClaudeClient {
   }
   body(model, request, content) {
     const body = { model, max_tokens: 8000, system: SYSTEM, messages: [{ role: 'user', content }] };
-    if (!this.noFormat) body.output_config = { effort: 'low', format: { type: 'json_schema', schema: schema(request) } };
+    if (!this.noFormat.has(model)) body.output_config = { effort: 'low', format: { type: 'json_schema', schema: schema(request) } };
     return body;
   }
   async translate(key, model, raw, crops = {}, signal) {
@@ -73,11 +73,15 @@ export class ClaudeClient {
       if (data) content.push({ type: 'text', text: 'Balloon ' + b.id + ':' }, { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data } });
     }
     let json;
-    try { json = await this.call(key, this.body(model, request, content), signal); }
+    const body = this.body(model, request, content);
+    try { json = await this.call(key, body, signal); }
     catch (e) {
       // Yapılandırılmış çıktıyı desteklemeyen modelde bir kez biçimsiz denenir; JSON metinden ayıklanır.
-      if (e.status !== 400 || this.noFormat || !/format|schema|output_config/i.test(e.detail)) throw e;
-      this.noFormat = true; json = await this.call(key, this.body(model, request, content), signal);
+      if (e.status !== 400 || !body.output_config || !/format|schema|output_config/i.test(e.detail)) throw e;
+      signal?.throwIfAborted();
+      delete body.output_config;
+      json = await this.call(key, body, signal);
+      this.noFormat.add(model);
     }
     const text = (json.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
     let rows; try { rows = JSON.parse(parseJson(text)).translations; } catch { throw Error('Claude geçerli JSON döndürmedi.'); }

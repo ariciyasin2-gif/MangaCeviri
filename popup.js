@@ -35,37 +35,9 @@
     fetch(link.href, fetchOpts);
   }
 })();
-const DEFAULT_SETTINGS = {
-  autoTranslate: true,
-  showOriginal: false,
-  fontScale: 1,
-  matchTextStyle: true,
-  matchTextColor: true,
-  overlayFont: "",
-  profile: "balanced",
-  readingDirection:'ltr',translationMode:'opus',ollamaEnabled:false,ollamaEndpoint:'http://127.0.0.1:11434',allowOpusFallback:false,claudeModel:'claude-haiku-5-5',glossary:{},
-  debugMock: false
-};
+const {DEFAULT_SETTINGS,normalizeOverlayFont,sanitizeSettings}=globalThis.MangaFlowTranslation;
 const KEY = "mangaflow.settings";
 const ENABLED_KEY = "mangaflow.enabled";
-function normalizeOverlayFont(value) {
-  if (typeof value !== "string" || /[\u0000-\u001f\u007f]/u.test(value)) return "";
-  const name = value.trim();
-  return name.length <= 80 ? name : "";
-}
-function sanitizeSettings(raw) {
-  const s = { ...DEFAULT_SETTINGS, ...raw ?? {} };
-  s.fontScale = Math.min(1.6, Math.max(0.6, Number(s.fontScale) || 1));
-  s.matchTextStyle = s.matchTextStyle !== false;
-  s.matchTextColor = s.matchTextColor !== false;
-  s.overlayFont = normalizeOverlayFont(s.overlayFont);
-  if (s.profile !== "fast" && s.profile !== "balanced") s.profile = "balanced";
-  s.autoTranslate = !!s.autoTranslate;
-  s.showOriginal = !!s.showOriginal;
-  s.debugMock = !!s.debugMock;
-  delete s.ocrEngine;delete s.storyContext;
-  return {...s,...globalThis.MangaFlowTranslation.options(s),...globalThis.MangaFlowTranslation.memoryOptions(s)};
-}
 async function loadSettings() {
   const r = await chrome.storage.local.get(KEY);
   return sanitizeSettings(r[KEY]);
@@ -270,9 +242,10 @@ async function change(patch) {
 }
 async function activate() {
   if (tabId === void 0) return;
-  const tab=await chrome.tabs.get(tabId);const origin=new URL(tab.url).origin;const granted = await chrome.permissions.request({ origins: siteOrigins(tab.url) });
+  const tab=await chrome.tabs.get(tabId);const origin=new URL(tab.url).origin;const granted = await chrome.permissions.request({ origins: [origin+'/*'] });
+  if(granted){const stored=(await chrome.storage.local.get('mangaflow.readerOrigins'))['mangaflow.readerOrigins']||[];if(!stored.includes(origin))await chrome.storage.local.set({'mangaflow.readerOrigins':[...stored,origin]});}
   if (!granted) {
-    $("permNote").textContent = "İzin verilmedi. İzin olmadan başka alan adlarındaki görseller okunamayabilir.";
+    $("permNote").textContent = "İzin verilmedi; bu site otomatik etkinleştirme listesine eklenmedi. Yalnızca açık sekmede geçerli sayfayı yeniden deneyebilirsiniz.";
   }
   const r = await chrome.runtime.sendMessage({ type: "inject", tabId });
   if (!r?.ok) {
@@ -284,9 +257,6 @@ async function activate() {
   await send({ type: "settingsChanged", settings: s });
   await refresh();
 }
-// Görseller çoğu zaman aynı sitenin bir alt alan adından gelir (asurascans.com → cdn.asurascans.com): etkinleştirmede ikisine birden izin istenir.
-function siteBase(host){const p=host.split('.');if(p.length<=2||/^\d+$/.test(p.at(-1))||host.includes(':'))return host;const two=['co','com','net','org','gov','edu','ac'].includes(p.at(-2))&&p.at(-1).length===2;return p.slice(two?-3:-2).join('.');}
-function siteOrigins(url){const u=new URL(url),base=siteBase(u.hostname),out=[u.origin+'/*'];if(base.includes('.')&&!/^[\d.]+$/.test(base))out.push(`${u.protocol}//*.${base}/*`);return out;}
 /** "Görsel alan adı için erişim izni gerekli: <köken>" hatalarından izin istenecek kökenler. */
 const grantedOrigins=new Set();
 function missingOrigins(errors){const out=new Set();for(const e of errors||[]){const m=/erişim izni gerekli: (https?:\/\/[^\s/]+)/.exec(e.message||'');if(m&&!grantedOrigins.has(m[1]))out.add(m[1]);}return [...out];}
@@ -344,13 +314,15 @@ async function renderClaudeKey(){const key=(await chrome.storage.local.get(CLAUD
 async function saveClaude(){const typed=$('claudeKey').value.trim();
   // İzin isteği tıklamanın hemen ardından yapılmalı (kullanıcı hareketi).
   const granted=await chrome.permissions.request({origins:[CLAUDE_ORIGIN]});if(!granted){$('claudeNote').textContent='Claude API için erişim izni verilmedi.';return;}
+  const existing=(await chrome.storage.local.get(CLAUDE_KEY))[CLAUDE_KEY];if(!typed&&!existing){$('claudeNote').textContent='Önce API anahtarını yapıştırın.';return;}
   if(typed&&!/^sk-ant-[A-Za-z0-9_-]{20,}$/.test(typed)){$('claudeNote').textContent='Bu bir Claude API anahtarına benzemiyor (sk-ant- ile başlamalı).';return;}
-  if(typed)await chrome.storage.local.set({[CLAUDE_KEY]:typed});if(!await renderClaudeKey()){$('claudeNote').textContent='Önce API anahtarını yapıştırın.';return;}
-  await saveSettings({claudeModel:$('claudeModel').value});$('saveClaude').disabled=true;$('claudeNote').textContent='Anahtar kaydedildi. Claude bağlantısı sınanıyor…';
-  try{const r=await chrome.runtime.sendMessage({type:'claudeProbe'});if(!r?.ok||!r.result?.sample)throw Error(r?.error||'Claude kullanılabilir bir çeviri döndürmedi.');
+  $('saveClaude').disabled=true;$('claudeNote').textContent='Claude bağlantısı sınanıyor…';
+  try{const r=await chrome.runtime.sendMessage({type:'claudeProbe',key:typed||undefined,model:$('claudeModel').value});if(!r?.ok||!r.result?.sample)throw Error(r?.error||'Claude kullanılabilir bir çeviri döndürmedi.');
+    if(typed)await chrome.storage.local.set({[CLAUDE_KEY]:typed});
     if(!await change({translationMode:'claude',ollamaEnabled:false,claudeModel:r.result.model}))throw Error('Motor ayarı kaydedilemedi.');
+    await renderClaudeKey();
     $('claudeNote').textContent='Claude hazır ('+r.result.model+'). Deneme: “I\'m all ears.” → “'+r.result.sample+'”. Yeni görseller Claude ile çevrilir.';}
-  catch(e){$('claudeNote').textContent='Anahtar kayıtlı; bağlantı doğrulanamadı: '+e.message;}finally{$('saveClaude').disabled=false;}}
+  catch(e){$('claudeNote').textContent='Bağlantı doğrulanamadı; kayıtlı anahtar korunuyor: '+e.message;}finally{$('saveClaude').disabled=false;}}
 async function removeClaude(){await chrome.storage.local.remove(CLAUDE_KEY);await renderClaudeKey();await change({translationMode:'opus'});$('claudeNote').textContent='Anahtar silindi; OPUS-MT kullanılıyor.';}
 async function modeWithoutOllama(){const m=(await loadSettings()).translationMode;return ['ollama','hybrid'].includes(m)?'opus':m;}
 async function init() {
@@ -412,6 +384,7 @@ async function init() {
     const r = await send({ type: "clearCache" });
     render(r.ok ? r.status : null);
   });
+  $('clearCorrections').addEventListener('click',async()=>{const r=await send({type:'clearCorrections'});$('correctionNote').textContent=r.ok?'Elle düzeltilen çeviriler silindi.':(r.error||'Düzeltmeler silinemedi.');});
   $('deactivate').addEventListener('click',async()=>{await send({type:'deactivate'});await refresh();});
   $('grantImageOrigin').addEventListener('click',async()=>{try{const u=new URL($('imageOrigin').value);if(!['http:','https:'].includes(u.protocol))throw Error('HTTP veya HTTPS adresi girin');const granted=await chrome.permissions.request({origins:[u.origin+'/*']});$('imageOriginNote').textContent=granted?'İzin verildi. Geçerli sayfayı çevir düğmesiyle yeniden deneyin.':'İzin verilmedi.';}catch(e){$('imageOriginNote').textContent=e instanceof TypeError?'Geçerli bir adres girin (https:// ile başlamalı).':e.message;}});
   $('extensionOrigin').textContent='chrome-extension://'+chrome.runtime.id;

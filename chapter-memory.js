@@ -80,7 +80,8 @@
           const b = rows[j];
           if (seen.has(b.id)) continue;
           seen.add(b.id);
-          if (b.text && b.tr && !b.issue && ['claude','hybrid'].includes(b.engine)) pairs.unshift({ en: b.text, tr: b.tr });
+          // Elle düzeltilen metin kullanıcıya aittir; Claude'a veya hibrit bağlama gönderilmez.
+          if (b.text && b.tr && !b.issue && !b.edited && ['claude','hybrid'].includes(b.engine)) pairs.unshift({ en: b.text, tr: b.tr });
         }
       }
       return C.dialogue(pairs, depth);

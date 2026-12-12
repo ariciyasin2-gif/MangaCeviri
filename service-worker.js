@@ -3,7 +3,7 @@ import './manga-fonts.js';
 import {OllamaClient} from './ollama-client.js';
 import {ClaudeClient,CLAUDE_KEY,engineFor} from './claude-client.js';
 const ENABLED_KEY = 'mangaflow.enabled';
-const CONTENT_SCRIPTS = ['translation-contract.js','chrome-translator.js','manga-fonts.js','font-matcher.js','overlay-renderer.js','hybrid-translator.js','chapter-memory.js', 'content.js'];
+const CONTENT_SCRIPTS = ['translation-contract.js','chrome-translator.js','manga-fonts.js','font-matcher.js','overlay-renderer.js','hybrid-translator.js','chapter-memory.js','content-store.js','content.js'];
 const PAUSED = 'MangaFlow kapalı.';
 let engineInit;
 const imageDownloads = new Map();
@@ -137,18 +137,64 @@ if (m.type === 'imageData') {
 return null;
 };
 if(!['setGlobalEnabled','inject','engine','chromeTranslator','imageData','cancelImage','mangaFont'].includes(m.type))return false;run().then(reply).catch(e=>reply({ok:false,error:e.message}));return true;});
-async function register(){const p=await chrome.permissions.getAll();const matches=(p.origins||[]).filter(x=>/^https?:/.test(x)&&!x.includes('huggingface')&&!x.includes('xethub')&&!/localhost|127\.0\.0\.1|\[::1\]|api\.anthropic\.com/.test(x));await chrome.scripting.unregisterContentScripts();if(matches.length)await chrome.scripting.registerContentScripts([{id:'mangaflow-sites',matches,js:CONTENT_SCRIPTS,runAt:'document_idle'}]);}
-chrome.permissions.onAdded.addListener(()=>void register());chrome.permissions.onRemoved.addListener(()=>void register());chrome.runtime.onInstalled.addListener(()=>void register());
+const READER_ORIGINS='mangaflow.readerOrigins';
+// CDN izni yalnızca dosya okumak içindir. Otomatik etkinleşen siteleri
+// kullanıcının ayrıca kaydettiği okuma adreslerinden oluştur.
+const sitePattern = origin => {
+  try {
+    const u = new URL(origin);
+    if (u.origin!==origin || !['http:','https:'].includes(u.protocol)) return null;
+    return u.protocol+'//'+u.hostname+'/*';
+  } catch { return null; }
+};
+let registration = Promise.resolve();
+function register() {
+  // onAdded, onInstalled ve storage olayları çakıştığında en son durumu uygula.
+  registration = registration.then(async () => {
+    const saved=(await chrome.storage.local.get(READER_ORIGINS))[READER_ORIGINS];
+    const entries = Array.isArray(saved) ? saved.filter(sitePattern) : [];
+    const allowed = [];
+    for(const origin of entries) {
+      if(await chrome.permissions.contains({origins:[sitePattern(origin)]})) allowed.push(origin);
+    }
+    const matches=[...new Set(allowed.map(sitePattern))];
+    const current=await chrome.scripting.getRegisteredContentScripts({ids:['mangaflow-sites']});
+    if(!matches.length) {
+      if(current.length) await chrome.scripting.unregisterContentScripts({ids:['mangaflow-sites']});
+    } else {
+      const spec={id:'mangaflow-sites',matches,js:CONTENT_SCRIPTS,runAt:'document_idle'};
+      if(current.length) await chrome.scripting.updateContentScripts([spec]);
+      else await chrome.scripting.registerContentScripts([spec]);
+    }
+    if(Array.isArray(saved) && allowed.length!==saved.length) {
+      const again=(await chrome.storage.local.get(READER_ORIGINS))[READER_ORIGINS];
+      if(JSON.stringify(again)===JSON.stringify(saved))
+        await chrome.storage.local.set({[READER_ORIGINS]:allowed});
+    }
+  }).catch(error=>console.warn('Okuma siteleri güncellenemedi',error.name));
+  return registration;
+}
+chrome.permissions.onAdded.addListener(()=>void register());
+chrome.permissions.onRemoved.addListener(()=>void register());
+chrome.storage.onChanged.addListener((changes,area)=>{
+  if(area==='local'&&changes[READER_ORIGINS]) void register();
+});
+chrome.runtime.onInstalled.addListener(()=>void register());
+chrome.runtime.onStartup.addListener(()=>void register());
 const ollamaClient=new OllamaClient(),ollamaJobs=new Map();
 let hybridLane=Promise.resolve();
 chrome.runtime.onMessage.addListener((m,s,reply)=>{
 const hybrid=m.type==='hybridRpc'||m.type==='hybridCancel';
-if(!hybrid&&!['ollamaRpc','ollamaProbe','ollamaCancel'].includes(m.type))return false;
+if(!hybrid&&!['ollamaRpc','ollamaProbe','ollamaCancel','clearEngineCache'].includes(m.type))return false;
 const fromOffscreen=s.url===chrome.runtime.getURL('offscreen.html');
-if(s.id!==chrome.runtime.id||(hybrid ? !(fromOffscreen || (s.tab && m.operation==='describe') || (s.tab && m.type==='hybridCancel')) : !s.url?.startsWith(chrome.runtime.getURL('')))){reply({ok:false,error:'Ollama yalnızca eklenti arayüzünden veya yerel motorundan çağrılabilir.'});return false;}
+if(s.id!==chrome.runtime.id||(hybrid ? !(fromOffscreen || (s.tab && m.operation==='describe') || (s.tab && m.type==='hybridCancel')) : !(s.url?.startsWith(chrome.runtime.getURL(''))||(m.type==='clearEngineCache'&&s.tab)))){reply({ok:false,error:'Ollama yalnızca eklenti arayüzünden veya yerel motorundan çağrılabilir.'});return false;}
 const jobKey=hybrid?'hybrid-'+(fromOffscreen?'engine':s.tab.id)+'-'+m.requestId:m.requestId;
 if(m.type==='ollamaCancel'||m.type==='hybridCancel'){ollamaJobs.get(jobKey)?.abort();reply({ok:true});return false;}
-(async()=>{const power=await requireEnabled();const raw=(await chrome.storage.local.get('mangaflow.settings'))['mangaflow.settings']||{},o=globalThis.MangaFlowTranslation.options(raw);
+(async()=>{if(m.type==='clearEngineCache'){
+ if(!s.tab&&s.url?.split(/[?#]/)[0]!==chrome.runtime.getURL('popup/popup.html'))throw Error('Önbellek temizleme yalnızca eklentiden yapılabilir.');
+ ollamaClient.clearCache();if(await chrome.offscreen.hasDocument()){const r=await chrome.runtime.sendMessage({target:'engine',op:'clearEngineCache'});if(!r?.ok)throw Error(r?.error||'Yerel motor önbelleği temizlenemedi.');}return {ok:true};
+}
+const power=await requireEnabled();const raw=(await chrome.storage.local.get('mangaflow.settings'))['mangaflow.settings']||{},o=globalThis.MangaFlowTranslation.options(raw);
 if(hybrid && o.translationMode!=='hybrid')throw Error('Hibrit mod kapalı.');
 if(!o.ollamaEnabled)throw Error('Ollama bağlantısı kapalı; açık onay olmadan bağlantı kurulmaz.');
 if(m.options&&(m.options.ollamaEndpoint!==o.ollamaEndpoint||m.options.ollamaModel!==o.ollamaModel))throw Error('Ollama ayarları değişti; işlemi yeniden başlatın.');
@@ -178,17 +224,23 @@ const result=m.type==='ollamaProbe'||m.operation==='describe'?await ollamaClient
 
 // İsteğe bağlı Claude API çevirisi: anahtar yalnızca burada okunur; içerik betiği yalnızca metin ve balon kırpıntılarını gönderir.
 const claudeClient=new ClaudeClient(),claudeJobs=new Map();
-async function claudeSetup(){const raw=(await chrome.storage.local.get(['mangaflow.settings',CLAUDE_KEY])),key=raw[CLAUDE_KEY],o=globalThis.MangaFlowTranslation.options(raw['mangaflow.settings']||{});
-  if(!key)throw Error('Bu eklenti kopyasında Claude API anahtarı kayıtlı değil. API anahtarını girip Kaydet ve sına düğmesine basın.');if(!await chrome.permissions.contains({origins:['https://api.anthropic.com/*']}))throw Error('Claude API için erişim izni verilmedi. Kaydet ve sına düğmesiyle izin verin.');return {key,model:o.claudeModel,...globalThis.MangaFlowTranslation.memoryOptions(raw["mangaflow.settings"])};}
+async function claudeSetup(probeKey,probeModel){const raw=(await chrome.storage.local.get(['mangaflow.settings',CLAUDE_KEY])),key=probeKey||raw[CLAUDE_KEY],o=globalThis.MangaFlowTranslation.options(raw['mangaflow.settings']||{});
+  if(!key)throw Error('Bu eklenti kopyasında Claude API anahtarı kayıtlı değil. API anahtarını girip Kaydet ve sına düğmesine basın.');if(!await chrome.permissions.contains({origins:['https://api.anthropic.com/*']}))throw Error('Claude API için erişim izni verilmedi. Kaydet ve sına düğmesiyle izin verin.');return {key,model:probeModel||o.claudeModel,...globalThis.MangaFlowTranslation.memoryOptions(raw["mangaflow.settings"])};}
+chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&changes['mangaflow.settings']){const old=changes['mangaflow.settings'].oldValue||{},next=changes['mangaflow.settings'].newValue||{};if(old.translationMode!==next.translationMode||old.claudeModel!==next.claudeModel)for(const job of claudeJobs.values())job.abort(Error('Çeviri motoru değişti.'));}});
 chrome.runtime.onMessage.addListener((m,s,reply)=>{
 if(!['claudeStatus','claudeTranslate','claudeProbe','claudeCancel'].includes(m.type))return false;
 if(s.id!==chrome.runtime.id){reply({ok:false,error:'Yetkisiz istek'});return false;}
 if(m.type==='claudeCancel'){claudeJobs.get(m.requestId)?.abort();reply({ok:true});return false;}
-(async()=>{const power=await requireEnabled();if(m.type==='claudeStatus'){try{const {model}=await claudeSetup();return {ok:true,result:{ready:true,engine:engineFor(model)}};}catch(e){return {ok:true,result:{ready:false,reason:e.message}};}}
-  const {key,model,chapterMemory,memoryDepth}=await claudeSetup(),controller=new AbortController(),id=m.requestId||crypto.randomUUID();claudeJobs.set(id,controller);
+(async()=>{const power=await requireEnabled();if(m.type==='claudeStatus'){try{const stored=(await chrome.storage.local.get('mangaflow.settings'))['mangaflow.settings']||{};if(globalThis.MangaFlowTranslation.options(stored).translationMode!=='claude')throw Error('Claude modu etkin değil.');const {model}=await claudeSetup();return {ok:true,result:{ready:true,engine:engineFor(model)}};}catch(e){return {ok:true,result:{ready:false,reason:e.message}};}}
+  const isPopup=s.url?.split(/[?#]/)[0]===chrome.runtime.getURL('popup/popup.html');
+  if(m.type==='claudeProbe'&&!isPopup)throw Error('Claude anahtarı yalnızca eklenti penceresinden sınanabilir.');
+  const raw=(await chrome.storage.local.get('mangaflow.settings'))['mangaflow.settings']||{};
+  if(m.type==='claudeTranslate'&&globalThis.MangaFlowTranslation.options(raw).translationMode!=='claude')throw Error('Claude modu artık etkin değil.');
+  const {key,model,chapterMemory,memoryDepth}=await claudeSetup(m.type==='claudeProbe'?m.key:undefined,m.type==='claudeProbe'?m.model:undefined),controller=new AbortController(),id=m.requestId||crypto.randomUUID();claudeJobs.set(id,controller);
   const signal=AbortSignal.any([power,controller.signal]);
   try{signal.throwIfAborted();if(m.type==='claudeProbe')return {ok:true,result:{model,sample:await claudeClient.probe(key,model,signal)}};
     if(m.expected&&m.expected.model!==model)throw Error('Claude modeli değişti; görsel yeniden çevrilecek.');
+    const latest=(await chrome.storage.local.get('mangaflow.settings'))['mangaflow.settings']||{};if(globalThis.MangaFlowTranslation.options(latest).translationMode!=='claude'||globalThis.MangaFlowTranslation.options(latest).claudeModel!==model)throw Error('Claude ayarı değişti; işlem iptal edildi.');
     if(m.request.previous?.length && (!chapterMemory || m.request.previous.length > memoryDepth))throw Error('Bölüm hafızası ayarı değişti. Sayfayı yenileyin.');
     return {ok:true,result:await claudeClient.translate(key,model,m.request,m.crops||{},signal)};}finally{claudeJobs.delete(id);}
 })().then(reply).catch(e=>reply({ok:false,error:e.message||String(e)}));return true;});

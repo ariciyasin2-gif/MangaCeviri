@@ -1,12 +1,21 @@
 (function (root) {
   "use strict";
-  const PROMPT_VERSION = "manga-tr-4";
-  const OPUS = Object.freeze({ id: "opus", model: "onnx-community/opus-mt-tc-big-en-tr", version: "ce128ea8-q8-vocabfix1-sentences3" });
+  const PROMPT_VERSION = "manga-tr-6";
+  const OPUS = Object.freeze({ id: "opus", model: "onnx-community/opus-mt-tc-big-en-tr", version: "ce128ea8-q8-vocabfix1-sentences4" });
   // Chrome's built-in on-device Translator API. The provider appends the browser major version, since the model ships with Chrome.
   // The offscreen engine (translation-worker) never receives this mode; content.js maps it to OPUS when the API is unusable.
   const CHROME = Object.freeze({ id: "chrome", model: "chrome-builtin-translator/en-tr", version: "chrome-translator-v1" });
   const MODES = Object.freeze(["opus", "chrome", "ollama", "claude", "hybrid"]);
   const CLAUDE_MODELS = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"];
+  const DEFAULT_SETTINGS = { autoTranslate:true, showOriginal:false, fontScale:1, matchTextStyle:true, matchTextColor:true, overlayFont:"", profile:"balanced", readingDirection:"ltr", translationMode:"opus", ollamaEnabled:false, ollamaEndpoint:"http://127.0.0.1:11434", allowOpusFallback:false, claudeModel:"claude-haiku-5-5", glossary:{}, debugMock:false };
+  function normalizeOverlayFont(value) { if (typeof value !== "string" || /[\u0000-\u001f\u007f]/u.test(value)) return ""; const name=value.trim(); return name.length<=80?name:""; }
+  function sanitizeSettings(raw) {
+    const s={...DEFAULT_SETTINGS,...raw??{}};
+    s.fontScale=Math.min(1.6,Math.max(0.6,Number(s.fontScale)||1)); s.matchTextStyle=s.matchTextStyle!==false; s.matchTextColor=s.matchTextColor!==false; s.overlayFont=normalizeOverlayFont(s.overlayFont);
+    if(s.profile!=="fast"&&s.profile!=="balanced")s.profile="balanced";
+    s.autoTranslate=!!s.autoTranslate; s.showOriginal=!!s.showOriginal; s.debugMock=!!s.debugMock; delete s.ocrEngine; delete s.storyContext;
+    return {...s,...options(s),...memoryOptions(s)};
+  }
   /** ONNX iş parçacığı sayısı. OCR ve çeviri aynı anda çalıştığından çekirdekler paylaşılır; izolasyon yoksa SharedArrayBuffer da yoktur. */
   function wasmThreads(scope = root) {
     const cores = scope.navigator?.hardwareConcurrency || 1;
@@ -16,7 +25,7 @@
   const GEMMA_MODEL = "translategemma:4b";
   // Kısa istem bilerek: işlemcide sürenin çoğu istemi okumaya gidiyor (resmî 84 token'lık istem ~7,8 sn, bu ~4,6 sn / balon).
   function gemmaPrompt(text) {
-    return "Translate the following English (en) text into Turkish (tr). Produce only the translation:\n\n\n" + text;
+    return "Translate this English (en) manga text into natural Turkish (tr). Preserve names, meaning, tense, negation, and each number as many times as in the original. Add no events or details. Return only the translation:\n\n" + text;
   }
   function glossary(raw) {
     const entries = typeof raw === "string" ? raw.split(/\r?\n/).filter(Boolean).map(line => { const i = line.indexOf("="); return i < 0 ? [line.trim(), line.trim()] : [line.slice(0, i).trim(), line.slice(i + 1).trim()]; }) : Object.entries(raw || {});
@@ -98,9 +107,18 @@
   function issue(raw, input, dictionary) {
     const text = typeof raw === "string" ? raw.trim() : "";
     if (!text || text.length > Math.max(160, input.text.length * 5) || /```|<\/?(?:script|think)>|https?:\/\//i.test(text)) return { hard: true, message: "boş, aşırı uzun veya açıklama içeren çıktı." };
-    if (input.text.split(/\s+/).length >= 5 && text.toLowerCase() === input.text.toLowerCase()) return { hard: true, message: "İngilizce metin çevrilmeden döndü." };
+    const sourceWords = (input.text.match(/[\p{L}\p{N}]+/gu) || []).map(w=>w.toLocaleLowerCase("en")), outputWords = (text.match(/[\p{L}\p{N}]+/gu) || []).map(w=>w.toLocaleLowerCase("en"));
+    // Kısa İngilizce replikler (OK, Run!, Wait?) da başarıyla çevrilmemiş sayılır; noktalama farkını yok say.
+    // Bir özel ad, sözlükte aynı yazılan terim ya da istatistik etiketi aynen kalabilir.
+    const literal = input.text.replace(/[.!?…]+$/,'').trim();
+    const allowedLiteral = (terms(literal,dictionary).some(([k,v])=> k.toLowerCase()===literal.toLowerCase() && v.toLowerCase()===literal.toLowerCase())
+      || /^(?:HP|MP|XP|EXP|SP|ATK|DEF|STR|INT|AGI|VIT|LVL?)\b[\s:=+\d/.,%-]*$/i.test(literal));
+    if (!allowedLiteral && /[A-Za-z]/.test(input.text) && sourceWords.length && sourceWords.length === outputWords.length && sourceWords.every((w,i)=>w===outputWords[i])) return { hard: true, message: sourceWords.length<=4 ? "Kısa İngilizce replik çevrilmeden döndü." : "İngilizce metin çevrilmeden döndü." };
+    if (sourceWords.length<=4) { const common=new Set("the you they him her your with should could this that it to for me my of from would have them are was will no yes please run wait stop don't what where when who why how away".split(" ")); if(outputWords.filter(w=>common.has(w)).length>=2)return {hard:true,message:"Kısa İngilizce replik çevrilmeden döndü."}; }
     const originalNumbers = (input.text.match(/\d+(?:[.,]\d+)*/g) || []).map(numberForms), outputNumbers = text.match(/\d+(?:[.,]\d+)*/g) || [];
-    if (outputNumbers.some(n => !originalNumbers.some(f => f.has(n))) || originalNumbers.some(f => !outputNumbers.some(n => f.has(n)))) return { hard: false, message: "sayı eklendi veya kayboldu." };
+    const unmatched = [...outputNumbers];
+    for (const forms of originalNumbers) { const i = unmatched.findIndex(n => forms.has(n)); if (i >= 0) unmatched.splice(i, 1); else return { hard: false, message: "sayı kayboldu veya tekrarı korunmadı." }; }
+    if (unmatched.length) return { hard: false, message: "sayı eklendi veya gereksiz tekrarlandı." };
     for (const [, target] of terms(input.text, dictionary)) if (!text.toLocaleLowerCase("tr").includes(target.toLocaleLowerCase("tr"))) return { hard: false, message: "bir karakter adı veya sözlük terimi korunmadı." };
     return null;
   }
@@ -162,6 +180,11 @@
       t = t.replace(new RegExp("(?<![\\p{L}\\p{N}])(" + ACRONYMS.join("|") + ")(?![\\p{L}\\p{N}])", "giu"), m => m.toUpperCase());
       t = t.replace(/(?<![\p{L}])(level|rank|class|grade|tier|type|plan)\s+([a-z])(?![\p{L}'])/giu, (_, w, c) => w + " " + c.toUpperCase());
       t = t.replace(/(?<![\p{L}])([a-z])-(rank|class|grade|tier|level)(?![\p{L}])/giu, (_, c, w) => c.toUpperCase() + "-" + w);
+      // Konuşmacı etiketi ve unvan, tümü büyük harfli diyalogda da adı belirler.
+      const title = part => part.replace(/(^|[- ])([a-z])/g,(_,space,c)=>space+c.toUpperCase());
+      t=t.replace(/\b(mr|mrs|ms|dr|prof|sir|lady|captain|lord|master)(\.?\s+)([a-z]{2,}(?:-[a-z]+)?)(?![a-z])/gi,
+        (_,rank,sep,name)=>rank+sep+title(name));
+      t=t.replace(/^([a-z]{2,}(?:[- ][a-z]{2,})?)(?=: )/i, name=>title(name));
       for (const source of Object.keys(dictionary)) {
         const escaped = source.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
         t = t.replace(new RegExp("(?<![\\p{L}\\p{N}])" + escaped + "(?![\\p{L}\\p{N}])", "giu"), source);
@@ -255,7 +278,7 @@
     const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
     return "context:" + Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
   }
-  const api = { memoryOptions, dialogue, storageIdentity, PROMPT_VERSION, GEMMA_MODEL, gemmaPrompt, OPUS, CHROME, wasmThreads, MODES, glossary, options, normalizeRequest, protectedGlossary, terms, termRegex, issue, settle, validate, cacheIdentity, prepareSource, splitSentences, continues, canJoinBalloons, joinSources, splitTranslation, continuationGroups };
+  const api = { DEFAULT_SETTINGS, normalizeOverlayFont, sanitizeSettings, memoryOptions, dialogue, storageIdentity, PROMPT_VERSION, GEMMA_MODEL, gemmaPrompt, OPUS, CHROME, wasmThreads, MODES, glossary, options, normalizeRequest, protectedGlossary, terms, termRegex, issue, settle, validate, cacheIdentity, prepareSource, splitSentences, continues, canJoinBalloons, joinSources, splitTranslation, continuationGroups };
   root.MangaFlowTranslation = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(globalThis);

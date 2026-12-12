@@ -32,7 +32,7 @@ test('Önce OPUS gösterilir, sadece riskli balon güncellenir, okuma sırası k
   const h=make(async (request,engine,context)=>{
     assert.deepEqual(draft,base);
     assert.deepEqual(request.balloons,[req.balloons[1]]);
-    assert.equal(context,'Where is the key?');
+    assert.deepEqual(context,['Where is the key?']);
     assert.equal(engine,model);
     return {translations:['Dün onu ona bıraktım.']};
   });
@@ -42,7 +42,7 @@ test('Önce OPUS gösterilir, sadece riskli balon güncellenir, okuma sırası k
 });
 test('Önceki sayfanın son satırı bağlamdır, ek sayı reddedilir',async()=>{
   const one={balloons:[req.balloons[1]],previous:[{en:'Where is my bag?',tr:'Çantam nerede?'}]};
-  const h=make(async (r,e,c)=>{assert.equal(c,one.previous[0].en);return {translations:['Ona 3 tane bıraktım.']};});
+  const h=make(async (r,e,c)=>{assert.deepEqual(c,[one.previous[0].en]);return {translations:['Ona 3 tane bıraktım.']};});
   assert.deepEqual((await h.translate(one,opts,expected)).translations,[base[1]]);
   assert.notEqual(await C.storageIdentity(expected,one),await C.storageIdentity(expected,{...one,previous:[]}));
   assert.notEqual(await C.storageIdentity(expected,one),await C.storageIdentity(identity({...model,version:'new'}),one));
@@ -70,7 +70,7 @@ test('Aynı metin ve bağlam tek üretim gerektirir, farklı bağlam yeniden iş
     calls++;
     const message=JSON.parse(init.body).messages[0].content;
     assert.ok(message.endsWith(req.balloons[1].text));
-    return Response.json({done:true,message:{content:'Önceki satır.\nOna bıraktım.'}});
+    return Response.json({done:true,message:{content:'Ona bıraktım.'}});
   });
   const engine=await client.describe(opts);
   for(const prev of ['Is it safe?','Is it safe?','Where is it?']){
@@ -125,13 +125,20 @@ test('Tekrarlanan balonlar, yeni kimlikler ve değişen sözlük için doğru ö
   h.clear();await h.translate(one,opts,expected);assert.equal(calls,3);
 });
 test('Aynı iki satırın bağlam ve hedef olarak kullanılması ayrı kaydedilir',async()=>{
-  const c=new OllamaClient(async url=>url.endsWith('/api/tags')?Response.json({models:[{name:C.GEMMA_MODEL,digest:'f'.repeat(64)}]}):Response.json({done:true,message:{content:'Nerede?\nBurada.'}}));
+  const c=new OllamaClient(async(url,init)=>{if(url.endsWith('/api/tags'))return Response.json({models:[{name:C.GEMMA_MODEL,digest:'f'.repeat(64)}]});const prompt=JSON.parse(init.body).messages[0].content;return Response.json({done:true,message:{content:prompt.includes('Translate each following English line into Turkish. Output exactly 2')?'Nerede?\nBurada.':'Burada.'}});});
   const e=await c.describe(opts);
   const one={balloons:[{id:'2',text:'Here.'}]},two={balloons:[{id:'1',text:'Where?'},...one.balloons]};
   await c.refine(one,opts,null,e,'Where?');
   assert.equal(c.cachedReview(two,e),null);
   assert.equal(c.cachedReview(one,e,'Where?').metrics.requests,0);
   assert.equal((await c.refine(two,opts,null,e)).translations.length,2);
+});
+test('İki hedefe de önceki üç İngilizce replik bağlam olur; bağlam hedef çıktısına eklenmez',async()=>{
+  const balloons=[{id:'0',text:'I saw him yesterday.'},{id:'1',text:'I gave it to him yesterday.'},{id:'2',text:'I sent it to her yesterday.'}];
+  let seen;
+  const h=new HybridTranslator({opus:async({balloons})=>({translations:balloons.map(()=> 'Bir çeviri.') }),refine:async(r,e,c)=>{seen={count:r.balloons.length,context:c};return {translations:['Nereye gitti?','Ona verdim.']};}});
+  const r=await h.translate({balloons,previous:[{en:'He was here.',tr:'Buradaydı.'}]},opts,expected);
+  assert.equal(seen.count,2);assert.deepEqual(seen.context,['He was here.','I saw him yesterday.']);assert.equal(r.translations.length,3);
 });
 test('Önizleme sonrasında iptal gemma üretimi başlatmaz',async()=>{
   const ac=new AbortController();let reviewed=false;

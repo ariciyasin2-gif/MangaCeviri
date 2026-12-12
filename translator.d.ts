@@ -6,5 +6,7 @@ export interface TranslationResult { translations: string[]; engine: EngineIdent
 export interface Translator {
   describe(options: unknown): Promise<EngineIdentity>;
   translate(request: TranslationRequest, options: unknown, expected?: EngineIdentity): Promise<TranslationResult>;
+  /** Clears provider/model information caches and releases in-memory model state when supported. */
+  clearCache?(): Promise<void>;
   dispose(): Promise<void>;
 }

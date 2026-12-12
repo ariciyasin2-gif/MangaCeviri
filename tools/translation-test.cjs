@@ -6,7 +6,14 @@ const request={balloons:[{id:'a',text:'Jinwoo, stay behind me! We have 3 minutes
 await test('Ollama adresi yalnızca loopback HTTP kökü olabilir',()=>{for(const address of ['https://remote.example','http://192.168.1.1:11434','http://127.0.0.1.evil.example','http://name:secret@localhost:11434','http://127.0.0.1:11434/api'])assert.throws(()=>C.options({ollamaEndpoint:address}));assert.equal(C.options({}).ollamaEnabled,false);assert.equal(C.options({}).allowOpusFallback,false);});
 await test('Kaldırılan motorların eski ayarları OPUS-MT\'ye taşınır',()=>{const old={ollamaEnabled:true,ollamaModel:'qwen2.5:1.5b'};assert.equal(C.options({translationMode:'webgpu'}).translationMode,'opus');const o=C.options({...old,translationMode:'ollama'});assert.equal(o.translationMode,'opus');assert.equal(o.ollamaEnabled,false);assert.equal(C.options({...old,translationMode:'chrome'}).translationMode,'chrome');const g=C.options({translationMode:'ollama',ollamaEnabled:true,ollamaModel:C.GEMMA_MODEL});assert.equal(g.translationMode,'ollama');assert.equal(g.ollamaEnabled,true);});
 await test('İş parçacığı yalnızca yalıtılmış sayfada artar',()=>{const w=(isolated,cores)=>C.wasmThreads({crossOriginIsolated:isolated,navigator:{hardwareConcurrency:cores}});assert.equal(w(false,16),1);assert.equal(w(true,2),1);assert.equal(w(true,8),2);assert.equal(w(true,32),4);});
+await test('Ortak ayar API’si biçimi korur ve bozuk yazı tipini temizler',()=>{assert.equal(C.DEFAULT_SETTINGS.translationMode,'opus');assert.equal(C.normalizeOverlayFont('  Manga Sans  '),'Manga Sans');assert.equal(C.normalizeOverlayFont('bad\nfont'),'');assert.equal(C.sanitizeSettings({fontScale:9,profile:'unknown',storyContext:true}).fontScale,1.6);assert.equal(C.sanitizeSettings({profile:'unknown'}).profile,'balanced');});
 await test('Doğru Türkçe kabul edilir',()=>assert.equal(C.validate(['Jinwoo, arkamda kal! 3 dakikamız var.','gölge ordusu benim korumam altında olacak.'],request).length,2));
+await test('Kısa çevrilmemiş replikler, uydurma sayı ve yinelenen sayı reddedilir',()=>{
+  assert.throws(()=>C.validate(['Run!'],{balloons:[{id:'x',text:'Run!'}]}),/çevrilmeden/);
+  assert.throws(()=>C.validate(['Bekle 3, 3 dakika.'],{balloons:[{id:'x',text:'Wait 3 minutes.'}]}),/sayı/);
+  assert.throws(()=>C.validate(['3 dakika kaldı.'],{balloons:[{id:'x',text:'We have 3 minutes 3 seconds.'}]}),/sayı/);
+  assert.equal(C.validate(['3 dakika kaldı, 3 saniye.'],{balloons:[{id:'x',text:'We have 3 minutes 3 seconds.'}]}).length,1);
+});
 await test('Ek balon, sıra değişimi, sayı uydurma ve ad kaybı reddedilir',()=>{const a='Jinwoo, arkamda kal! 3 dakikamız var.',b='gölge ordusu korunacak.';for(const bad of [[a,b,'Yeni olay.'],[b,a],['Jinwoo, 99 dakikamız var.',b],['Arkamda kal! 3 dakikamız var.',b],'metin'])assert.throws(()=>C.validate(bad,request));});
 await test('Önbellek motor, sürüm ve sözlüğe göre ayrılır',()=>{const key=C.cacheIdentity(C.OPUS,request);assert.notEqual(key,C.cacheIdentity(C.CHROME,request));assert.notEqual(key,C.cacheIdentity({...C.OPUS,version:'new'},request));assert.notEqual(key,C.cacheIdentity(C.OPUS,{...request,glossary:{Jinwoo:'Başka'}}));});
 const {OllamaClient}=await import('../ollama-client.js');let calls=0;
@@ -18,7 +25,7 @@ await test('BÜYÜK HARF manga metni cümle düzenine çevrilir, OCR artıkları
 assert.equal(C.prepareSource('HEY, ARE YOU OKAY? YOU LOOK PALE.'),'Hey, are you okay? You look pale.');
 assert.equal(C.prepareSource("| CAN'T BELIEVE l CAME BACK. G0 AWAY ~"),"I can't believe I came back. Go away");
 assert.equal(C.prepareSource('THAT IS IMPOSSIBLE . . . NOBODY SURVIVED'),'That is impossible... nobody survived');
-assert.equal(C.prepareSource("I- I DON'T KNOW. WAIT- WHAT?"),"I- I don't know. Wait- what?");assert.equal(C.prepareSource('MR. KIM IS HERE. OK?'),'Mr. kim is here. OK?');
+assert.equal(C.prepareSource("I- I DON'T KNOW. WAIT- WHAT?"),"I- I don't know. Wait- what?");assert.equal(C.prepareSource('MR. KIM IS HERE. OK?'),'Mr. Kim is here. OK?');
 assert.equal(C.prepareSource('STAY BEHIND ME, JINWOO!',{Jinwoo:'Jinwoo'}),'Stay behind me, Jinwoo!');
 assert.equal(C.prepareSource('Normal text, Bob. OK?'),'Normal text, Bob. OK?');});
 await test('Balon cümlelere ayrılır; üç nokta cümleyi bölmez',()=>{

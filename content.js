@@ -1,33 +1,9 @@
 (function() {
   "use strict";
-  const DEFAULT_SETTINGS = {
-    autoTranslate: true,
-    showOriginal: false,
-    fontScale: 1,
-    matchTextStyle: true,
-    matchTextColor: true,
-    overlayFont: '',
-    profile: "balanced",
-    readingDirection: "ltr",
-    translationMode:'opus',ollamaEnabled:false,ollamaEndpoint:'http://127.0.0.1:11434',allowOpusFallback:false,claudeModel:'claude-haiku-5-5',glossary:{},
-    debugMock: false
-  };
+  const {DEFAULT_SETTINGS, sanitizeSettings} = globalThis.MangaFlowTranslation;
+  const {Cache, TaskQueue, PermanentError, Corrections} = globalThis.MangaFlowStore || {};
   const KEY = "mangaflow.settings";
   const ENABLED_KEY = "mangaflow.enabled";
-  function sanitizeSettings(raw) {
-    const s = { ...DEFAULT_SETTINGS, ...raw ?? {} };
-    s.fontScale = Math.min(1.6, Math.max(0.6, Number(s.fontScale) || 1));
-    s.matchTextStyle = s.matchTextStyle !== false;
-    s.matchTextColor = s.matchTextColor !== false;
-    const family = typeof s.overlayFont === 'string' && !/[\x00-\x1f\x7f]/.test(s.overlayFont) ? s.overlayFont.trim() : '';
-    s.overlayFont = family.length <= 80 ? family : '';
-    if (s.profile !== "fast" && s.profile !== "balanced") s.profile = "balanced";
-    s.autoTranslate = !!s.autoTranslate;
-    s.showOriginal = !!s.showOriginal;
-    s.debugMock = !!s.debugMock;
-    delete s.ocrEngine;delete s.storyContext;
-    return {...s,...globalThis.MangaFlowTranslation.options(s),...globalThis.MangaFlowTranslation.memoryOptions(s)};
-  }
   async function loadSettings() {
     const r = await chrome.storage.local.get(KEY);
     return sanitizeSettings(r[KEY]);
@@ -36,236 +12,12 @@
   function concurrencyFor(profile) {
     return profile === "fast" ? 3 : 2;
   }
-  class PermanentError extends Error {
-    constructor(message) {
-      super(message);
-      this.name = "PermanentError";
-    }
-  }
-  class TaskQueue {
-    constructor(concurrency = 1, onError = () => {
-    }) {
-      this.concurrency = concurrency;
-      this.onError = onError;
-    }
-    tasks = /* @__PURE__ */ new Map();
-    running = 0;
-    seq = 0;
-    get pendingCount() {
-      let n = 0;
-      for (const t of this.tasks.values()) if (!t.started) n++;
-      return n;
-    }
-    get runningCount() {
-      return this.running;
-    }
-    has(key) {
-      return this.tasks.has(key);
-    }
-    setConcurrency(n) {
-      this.concurrency = Math.max(1, Math.floor(n));
-      this.pump();
-    }
-    /** Aynı anahtar zaten kuyrukta/çalışıyorsa yeni görev oluşturmaz; yalnızca önceliği yükseltir. */
-    enqueue(key, priority, fn) {
-      const existing = this.tasks.get(key);
-      if (!existing && this.tasks.size >= 8) return Promise.resolve("full");
-      if (existing) {
-        if (!existing.started && priority < existing.priority) existing.priority = priority;
-        return existing.promise;
-      }
-      let resolve;
-      const promise = new Promise((r) => resolve = r);
-      const task = {
-        key,
-        priority,
-        seq: this.seq++,
-        fn,
-        controller: new AbortController(),
-        started: false,
-        promise,
-        resolve
-      };
-      this.tasks.set(key, task);
-      this.pump();
-      return promise;
-    }
-    reprioritize(key, priority) {
-      const t = this.tasks.get(key);
-      if (t && !t.started) t.priority = priority;
-    }
-    /** Bekleyen görevi kaldırır; çalışan görevin sinyalini iptal eder. */
-    cancel(key) {
-      const t = this.tasks.get(key);
-      if (!t) return false;
-      t.controller.abort();
-      if (!t.started) {
-        this.tasks.delete(key);
-        t.resolve("cancelled");
-      }
-      return true;
-    }
-    /** Yalnızca henüz başlamamış görevleri iptal eder (çalışanlara dokunmaz) veya hepsini. */
-    cancelAll(opts = {}) {
-      for (const t of [...this.tasks.values()]) {
-        if (!t.started || opts.includeRunning) this.cancel(t.key);
-      }
-    }
-    pump() {
-      while (this.running < this.concurrency) {
-        let best;
-        for (const t of this.tasks.values()) {
-          if (t.started) continue;
-          if (!best || t.priority < best.priority || t.priority === best.priority && t.seq < best.seq) best = t;
-        }
-        if (!best) return;
-        this.start(best);
-      }
-    }
-    start(t) {
-      t.started = true;
-      this.running++;
-      let result = "done";
-      Promise.resolve().then(() => t.fn(t.controller.signal)).catch((err) => {
-        if (t.controller.signal.aborted) result = "cancelled";
-        else {
-          result = "error";
-          try {
-            this.onError(t.key, err);
-          } catch {
-          }
-        }
-      }).finally(() => {
-        if (t.controller.signal.aborted && result === "done") result = "cancelled";
-        this.running--;
-        if (this.tasks.get(t.key) === t) this.tasks.delete(t.key);
-        t.resolve(result);
-        this.pump();
-      });
-    }
-  }
-  const DEFAULT_LIMITS = {
-    ocr: { maxEntries: 3e3, maxBytes: 30 * 1024 * 1024 },
-    tr: { maxEntries: 2e4, maxBytes: 20 * 1024 * 1024 }
-  };
-  function req(r) {
-    return new Promise((res, rej) => {
-      r.onsuccess = () => res(r.result);
-      r.onerror = () => rej(r.error);
-    });
-  }
-  function done(tx) {
-    return new Promise((res, rej) => {
-      tx.oncomplete = () => res();
-      tx.onerror = () => rej(tx.error);
-      tx.onabort = () => rej(tx.error ?? new Error("IndexedDB işlemi iptal edildi"));
-    });
-  }
-  class Cache {
-    constructor(name = "mangaflow", idb = indexedDB, limits = DEFAULT_LIMITS) {
-      this.name = name;
-      this.idb = idb;
-      this.limits = limits;
-    }
-    dbp;
-    putsSincePrune = {ocr: 0, tr: 0};
-    db() {
-      if (!this.dbp) {
-        this.dbp = new Promise((res, rej) => {
-          const open = this.idb.open(this.name, 1);
-          open.onupgradeneeded = () => {
-            const db = open.result;
-            for (const s of ["ocr", "tr"]) {
-              const store = db.createObjectStore(s, { keyPath: "key" });
-              store.createIndex("lastUsed", "lastUsed");
-            }
-          };
-          open.onsuccess = () => res(open.result);
-          open.onerror = () => rej(open.error);
-        });
-        this.dbp.catch(() => this.dbp = void 0);
-      }
-      return this.dbp;
-    }
-    async get(store, key, version) {
-      const db = await this.db();
-      const tx = db.transaction(store, "readwrite");
-      const s = tx.objectStore(store);
-      const rec = await req(s.get(key));
-      if (!rec) return void 0;
-      if (rec.version !== version) {
-        s.delete(key);
-        await done(tx);
-        return void 0;
-      }
-      const now = Date.now();
-      if (now - rec.lastUsed >= 60000 || now < rec.lastUsed) {
-        rec.lastUsed = now;
-        s.put(rec);
-      }
-      await done(tx);
-      return rec.value;
-    }
-    async put(store, key, value, version) {
-      const db = await this.db();
-      const tx = db.transaction(store, "readwrite");
-      const rec = { key, value, version, size: JSON.stringify(value).length + key.length, lastUsed: Date.now() };
-      tx.objectStore(store).put(rec);
-      await done(tx);
-      if (++this.putsSincePrune[store] >= 50) {
-        this.putsSincePrune[store] = 0;
-        await this.prune(store).catch(() => {
-        });
-      }
-    }
-    /** En az kullanılan kayıtları, limitler içine girene kadar siler. */
-    async prune(store, limits = this.limits[store]) {
-      const db = await this.db();
-      const tx = db.transaction(store, "readwrite");
-      const s = tx.objectStore(store);
-      const all = await req(s.index("lastUsed").getAll());
-      let count = all.length;
-      let bytes = all.reduce((n, r) => n + r.size, 0);
-      let removed = 0;
-      for (const r of all) {
-        if (count <= limits.maxEntries && bytes <= limits.maxBytes) break;
-        s.delete(r.key);
-        count--;
-        bytes -= r.size;
-        removed++;
-      }
-      await done(tx);
-      return removed;
-    }
-    async clear() {
-      const db = await this.db();
-      const tx = db.transaction(["ocr", "tr"], "readwrite");
-      tx.objectStore("ocr").clear();
-      tx.objectStore("tr").clear();
-      await done(tx);
-    }
-    async stats() {
-      const db = await this.db();
-      const tx = db.transaction(["ocr", "tr"], "readonly");
-      const out = {};
-      for (const s of ["ocr", "tr"]) {
-        const all = await req(tx.objectStore(s).getAll());
-        out[s] = { entries: all.length, bytes: all.reduce((n, r) => n + r.size, 0) };
-      }
-      return out;
-    }
-    async close() {
-      if (!this.dbp) return;
-      (await this.dbp).close();
-      this.dbp = void 0;
-    }
-  }
   // Motor kuyruğu dolu (busy) geçicidir (ör. birden çok sekme): kalıcı hata sayılmaz, yeniden denenir.
   async function engine(op,payload,signal){const requestId=crypto.randomUUID();const cancel=()=>{void chrome.runtime.sendMessage({type:'engine',op:'cancel',requestId}).catch(()=>{});};signal?.addEventListener('abort',cancel,{once:true});try{if(signal)abortIfNeeded(signal);const r=await chrome.runtime.sendMessage({type:'engine',op,requestId,...payload});if(signal)abortIfNeeded(signal);if(!r?.ok)throw r?.busy?new Error(r.error):new PermanentError(r?.error||'Motor yanıt vermedi');return r.result;}finally{signal?.removeEventListener('abort',cancel);}}
   // OCR önbelleği sürüm taşır; model değişince eski sonuçlar kullanılmaz.
   class RealOcr {
     id = 'PP-OCR (PaddleOCR) / İngilizce';
-    version = 'ppocr-v6tdet-en5rec-v2';
+    version = 'ppocr-v6tdet-en5rec-v3';
     recognize(data, signal) {
       return engine('ocr', {data}, signal);
     }
@@ -421,7 +173,7 @@
         return;
       }
       // Bazı okuyucular (webtoons) geri kaydırmada src'yi aynı değerle yeniden atar ve 'load' tekrar tetiklenir: adres değişmediyse görsel aynıdır, kutular silinmez.
-      const onLoad=()=>{const st=this.states.get(img);if(st&&st.src===(img.currentSrc||img.src))return;this.drop(img);this.consider(img);};img.addEventListener('load',onLoad);
+      const onLoad=()=>{const st=this.states.get(img);if(st&&st.src===(img.currentSrc||img.src)&&st.key===imageKey(st.src,img.naturalWidth,img.naturalHeight))return;this.drop(img);this.consider(img);};img.addEventListener('load',onLoad);
       this.stopWaiting(img);
       const src = img.currentSrc || img.src;
       this.states.set(img, { onLoad, visible: false, near: false, prio: null, src,
@@ -432,7 +184,7 @@
     }
     reset(img) {
       const s = this.states.get(img);
-      if (s && s.src === (img.currentSrc || img.src)) return;
+      if (s && s.src === (img.currentSrc || img.src) && s.key === imageKey(s.src,img.naturalWidth,img.naturalHeight)) return;
       this.drop(img);
       this.consider(img);
     }
@@ -518,9 +270,12 @@
     }
   }
   /** Çizimden gelen "|/=~" gibi gürültü satırlarını eler; harf oranı düşük satır metin değildir. */
+  const statusLine = t => /^(?:HP|MP|XP|EXP|SP|LVL?|LEVEL|ATK|DEF|STR|AGI|INT|VIT|MANA|HEALTH|RANK|SCORE|POINTS?)\b[\s:+=.\-]*\d[\d.,\s/%+\-]*$/i.test(t.trim());
+  const shortLine = t => /^(?:no|go|hi|hey|ah|oh|huh|why|yes|run|help|hey|wait|stop|what|ok|okay|wow|ugh|ow)[?!.…]*$/i.test(t.trim());
   function looksLikeText(t) {
     const chars = t.replace(/\s/g, "").replace(/[.,!?'"…\-]/g, "");
     const letters = (t.match(/\p{L}/gu) ?? []).length;
+    if (statusLine(t)) return true;
     return letters > 0 && letters / Math.max(1, chars.length) >= 0.6;
   }
   /** Balon satırlarını birleştirir; satır sonunda tireyle bölünen kelimeyi ("SOME-" + "THING") geri birleştirir. */
@@ -579,7 +334,8 @@
       if (confidence < minConfidence || letters < minLetters) continue;
       // Çizim çizgileri tek satırlık, düşük güvenli "ES", "NNN", "CaN A |" gibi sahte balonlar üretir.
       const words = (text.match(/\p{L}{3,}/gu) ?? []).length;
-      if (group.length === 1 && confidence < singleLineConfidence && words < 2) continue;
+      if (group.length === 1 && confidence < singleLineConfidence && words < 2
+          && !(confidence >= 50 && (shortLine(text) || statusLine(text)))) continue;
       out.push({ box, text, confidence, lineCount: group.length, lines: group });
     }
     return sortReadingOrder(out, opts.rtl);
@@ -655,61 +411,94 @@
   async function dataBlob(data){try{return await (await fetch(data)).blob();}catch{
       const m=/^data:([^;,]*)(;base64)?,(.*)$/s.exec(data||'');if(!m)throw Error('Görsel verisi okunamadı');
       return new Blob([m[2]?Uint8Array.from(atob(m[3]),c=>c.charCodeAt(0)):new TextEncoder().encode(decodeURIComponent(m[3]))],{type:m[1]||'image/png'});}}
+  function pixelBudget(gb = globalThis.navigator?.deviceMemory || 4) {
+    return (gb <= 2 ? 16 : gb <= 4 ? 32 : gb <= 8 ? 64 : 96) * 1e6;
+  }
+  // Aynı URL altındaki değişiklikleri küçük bir piksel iziyle ayır.
+  // Okunamayan (CORS) resimlerde bayt özeti yolunu kullan.
+  async function imageSource(img, signal) {
+    if (!img.complete || typeof OffscreenCanvas !== 'function') return null;
+    const width = img.naturalWidth, height = img.naturalHeight;
+    try {
+      const c = new OffscreenCanvas(Math.min(192,width), Math.min(2048,Math.ceil(192*height/width)));
+      const ctx = c.getContext('2d',{willReadFrequently:true});
+      ctx.drawImage(img,0,0,c.width,c.height);
+      const pixels = ctx.getImageData(0,0,c.width,c.height).data;
+      const hash = await digestOf(pixels);
+      abortIfNeeded(signal);
+      return {source:img, width, height, key: imageKey(img.currentSrc || img.src,width,height)+'-'+hash};
+    } catch (error) {
+      abortIfNeeded(signal);
+      return null;
+    }
+  }
+  async function digestOf(bytes) {
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+    return Array.from(hash,b=>b.toString(16).padStart(2,'0')).join('');
+  }
+  // Görünüm ve kırpma aynı bitmap'i kullanır. Sayfaya ait resim kapatılmaz.
+  function pictureSource(loaded, read) {
+    let bitmap;
+    return {
+      async get() {
+        if (loaded) return loaded;
+        if (!bitmap) bitmap = await createImageBitmap(await dataBlob(await read()));
+        return {source:bitmap, width:bitmap.width, height:bitmap.height};
+      },
+      close() { bitmap?.close?.(); bitmap = null; }
+    };
+  }
   /** Claude için her balon grubunun kırpıntısı (JPEG, uzun kenar ≤ 800 px): süslü yazıda OCR hatalarını görerek düzeltir. */
-  async function balloonCrops(data,bubbles,groups){if(typeof createImageBitmap!=='function'||typeof OffscreenCanvas!=='function')return {};
-    const bmp=await createImageBitmap(await dataBlob(data)),W=bmp.width,H=bmp.height,out={};
-    try{for(const g of groups){let x0=1,y0=1,x1=0,y1=0;for(const i of g){const b=bubbles[i].box;x0=Math.min(x0,b.x);y0=Math.min(y0,b.y);x1=Math.max(x1,b.x+b.w);y1=Math.max(y1,b.y+b.h);}
+  async function balloonCrops(picture,bubbles,groups,signal){if(typeof createImageBitmap!=='function'||typeof OffscreenCanvas!=='function')return {};
+    const {source:bmp,width:W,height:H}=await picture.get(),out={};
+    for(const g of groups){abortIfNeeded(signal);let x0=1,y0=1,x1=0,y1=0;for(const i of g){const b=bubbles[i].box;x0=Math.min(x0,b.x);y0=Math.min(y0,b.y);x1=Math.max(x1,b.x+b.w);y1=Math.max(y1,b.y+b.h);}
         const pad=Math.max(12,0.25*Math.min((x1-x0)*W,(y1-y0)*H)),sx=Math.max(0,x0*W-pad),sy=Math.max(0,y0*H-pad),sw=Math.min(W,x1*W+pad)-sx,sh=Math.min(H,y1*H+pad)-sy;if(sw<8||sh<8)continue;
         const k=Math.min(1,800/Math.max(sw,sh)),c=new OffscreenCanvas(Math.max(1,Math.round(sw*k)),Math.max(1,Math.round(sh*k))),g2=c.getContext('2d');g2.fillStyle='#fff';g2.fillRect(0,0,c.width,c.height);g2.drawImage(bmp,sx,sy,sw,sh,0,0,c.width,c.height);
-        const bytes=new Uint8Array(await (await c.convertToBlob({type:'image/jpeg',quality:0.85})).arrayBuffer());let s='';for(let i=0;i<bytes.length;i+=32768)s+=String.fromCharCode(...bytes.subarray(i,i+32768));out[bubbles[g[0]].id]=btoa(s);}}
-    finally{bmp.close?.();}return out;}
+        const bytes=new Uint8Array(await (await c.convertToBlob({type:'image/jpeg',quality:0.85})).arrayBuffer());let s='';for(let i=0;i<bytes.length;i+=32768)s+=String.fromCharCode(...bytes.subarray(i,i+32768));out[bubbles[g[0]].id]=btoa(s);}
+    return out;}
   /** Yerel, sınırlı boyutta piksel örnekleri. Balon zemini ve OCR satırlarının yazısı ayrı ölçülür. */
-  async function sampleBalloonAppearance(data, bubbles, signal) {
+  async function sampleBalloonAppearance(picture, bubbles, signal, settings) {
     const appearance = globalThis.MangaFlowOverlay;
     if (!appearance || typeof createImageBitmap !== 'function' || typeof OffscreenCanvas !== 'function' || !bubbles.length) return bubbles;
     const fonts = globalThis.MangaFlowFonts;
     const matcher = globalThis.MangaFlowFontMatcher;
-    const candidates = matcher && fonts && bubbles.some(b => b.appearanceLines?.length) ? await fonts.candidates() : [];
+    const candidates = !settings.overlayFont && settings.matchTextStyle !== false && matcher && fonts && bubbles.some(b => b.appearanceLines?.length) ? await fonts.candidates() : [];
     abortIfNeeded(signal);
-    const bmp = await createImageBitmap(await dataBlob(data));
-    try {
-      const canvas = new OffscreenCanvas(384, 256);
-      const ctx = canvas.getContext('2d', {willReadFrequently: true});
-      if (!ctx) return bubbles;
-      const crop = (box, padX, padY, maxWidth, maxHeight) => {
-        const x = Math.max(0, Math.floor((box.x - padX * box.w) * bmp.width));
-        const y = Math.max(0, Math.floor((box.y - padY * box.h) * bmp.height));
-        const w = Math.min(bmp.width, Math.ceil((box.x + (1 + padX) * box.w) * bmp.width)) - x;
-        const h = Math.min(bmp.height, Math.ceil((box.y + (1 + padY) * box.h) * bmp.height)) - y;
-        if (w < 1 || h < 1) return null;
-        const scale = Math.min(1, maxWidth / w, maxHeight / h);
-        const dw = Math.max(1, Math.round(w * scale)), dh = Math.max(1, Math.round(h * scale));
-        ctx.clearRect(0, 0, dw, dh);
-        ctx.drawImage(bmp, x, y, w, h, 0, 0, dw, dh);
-        return ctx.getImageData(0, 0, dw, dh);
-      };
-      const styled = [];
-      for (const [i, {appearanceLines, ...balloon}] of bubbles.entries()) {
-        if (i % (candidates.length ? 6 : 12) === 0) {
-          // Uzun webtoon görselinde sekme, iptal mesajlarını arada işleyebilir.
-          if (i) await new Promise(resolve => setTimeout(resolve, 0));
-          abortIfNeeded(signal);
-        }
-        const pixels = crop(balloon.box, 0.06, 0.12, 128, 96);
-        const colors = pixels && appearance.balloonColors(pixels.data);
-        const lines = (appearanceLines || []).map(({box, text}) => ({imageData: crop(box, 0.04, 0.16, 384, 64), text}))
-          .filter(line => line.imageData);
-        const samples = lines.map(line => line.imageData);
-        const textStyle = appearance.estimateTextStyle?.(samples);
-        const inkColors = appearance.estimateInkColors?.(samples, colors?.bg);
-        const match = candidates.length >= 2 && matcher.match(lines.map(line => ({...line, inkColors})), candidates);
-        const mangaFont = match ? candidates.find(font => font.family === match)?.name : undefined;
-        styled.push({...balloon, bg: colors?.bg, fg: colors?.fg, textStyle, inkColors, mangaFont});
+    const bmp = await picture.get();
+    const canvas = new OffscreenCanvas(384, 256);
+    const ctx = canvas.getContext('2d', {willReadFrequently: true});
+    if (!ctx) return bubbles;
+    const crop = (box, padX, padY, maxWidth, maxHeight) => {
+      const x = Math.max(0, Math.floor((box.x - padX * box.w) * bmp.width));
+      const y = Math.max(0, Math.floor((box.y - padY * box.h) * bmp.height));
+      const w = Math.min(bmp.width, Math.ceil((box.x + (1 + padX) * box.w) * bmp.width)) - x;
+      const h = Math.min(bmp.height, Math.ceil((box.y + (1 + padY) * box.h) * bmp.height)) - y;
+      if (w < 1 || h < 1) return null;
+      const scale = Math.min(1, maxWidth / w, maxHeight / h);
+      const dw = Math.max(1, Math.round(w * scale)), dh = Math.max(1, Math.round(h * scale));
+      ctx.clearRect(0, 0, dw, dh);
+      ctx.drawImage(bmp.source, x, y, w, h, 0, 0, dw, dh);
+      return ctx.getImageData(0, 0, dw, dh);
+    };
+    const styled = [];
+    for (const [i, {appearanceLines, ...balloon}] of bubbles.entries()) {
+      if (i % (candidates.length ? 6 : 12) === 0) {
+        // Uzun webtoon görselinde sekme, iptal mesajlarını arada işleyebilir.
+        if (i) await new Promise(resolve => setTimeout(resolve, 0));
+        abortIfNeeded(signal);
       }
-      return styled;
-    } finally {
-      bmp.close();
+      const pixels = crop(balloon.box, 0.06, 0.12, 128, 96);
+      const colors = pixels && appearance.balloonColors(pixels.data,pixels.width,pixels.height);
+      const lines = (appearanceLines || []).map(({box, text}) => ({imageData: crop(box, 0.04, 0.16, 384, 64), text}))
+        .filter(line => line.imageData);
+      const samples = lines.map(line => line.imageData);
+      const textStyle = appearance.estimateTextStyle?.(samples);
+      const inkColors = appearance.estimateInkColors?.(samples, colors?.bg);
+      const match = candidates.length >= 2 && matcher.match(lines.map(line => ({...line, inkColors})), candidates);
+      const mangaFont = match ? candidates.find(font => font.family === match)?.name : undefined;
+      styled.push({...balloon, bg: colors?.bg, background:colors?.background, fg: colors?.fg, textStyle, inkColors, mangaFont});
     }
+    return styled;
   }
   /** İlk parça küçük tutulur ki okuyucu ilk balonu hemen görsün; sonrakiler bağlamı korumak için sırayla çevrilir. */
   const CHUNK_PLAN=[2,4];
@@ -717,25 +506,67 @@
   const planFor=(engineId,visible)=>engineId==='hybrid'?[256]:engineId==='ollama'?CHUNK_PLAN:visible?[2,6]:[6];
   function chunkRanges(n,plan=CHUNK_PLAN){const out=[];let i=0,k=0;while(i<n){const size=plan[Math.min(k++,plan.length-1)];out.push([i,Math.min(n,i+size)]);i+=size;}return out;}
   /** Balonları küçük, sıralı parçalarla çevirir. Her parça kendi istek kimliğiyle önbelleğe alınır (iptal sonrası tekrar iş yapılmaz);
-   *  tam yanıt yalnızca bütün parçalar bitince döner. Hibrit yalnızca önceki tek İngilizce repliği kullanabilir. */
-  async function translateProgressively({request,bubbles,translator,cache,expected,signal,onPartial,plan,expand=t=>t,extra}){
+   *  tam yanıt yalnızca bütün parçalar bitince döner. Hibrit, önceki konuşmaları yalnızca bağlam olarak kullanır. */
+
+  function splitBatches(rows, maxRows = 256) {
+    const batches = [];
+    let start = 0, chars = 0;
+    for (let i = 0; i < rows.length; i++) {
+      const n = rows[i].text.length;
+      if (i > start && (i-start >= maxRows || chars+n > 32000)) {
+        batches.push([start,i]);
+        start = i;
+        chars = 0;
+      }
+      chars += n;
+    }
+    if (start < rows.length) batches.push([start, rows.length]);
+    return batches;
+  }
+  // Kısmi sonuçlar yalnızca bu sekmede kalır. Tekrar denemede başarılı satırları
+  // yeniden (özellikle ücretli sağlayıcıya) göndermeyiz.
+  async function translateProgressively({request,bubbles,translator,cache,expected,signal,onPartial,plan,expand=t=>t,extra,partials}){
     const ranges=chunkRanges(request.balloons.length,plan),translations=new Array(request.balloons.length).fill(null);
     const warnings=[],engines=[];let metrics=null,cacheable=true;
     for(const [a,b] of ranges){abortIfNeeded(signal);
       const hybrid=expected.id==='hybrid';
       const part=ranges.length===1?request:Contract.normalizeRequest({balloons:request.balloons.slice(a,b),glossary:request.glossary});
-      let r=ranges.length===1?null:await cache.get('tr',await Contract.storageIdentity(expected,part),expected.version);
-      const draft=values=>{
+      const identity = await Contract.storageIdentity(expected,part);
+      let r = ranges.length===1 ? null : await cache.get('tr',identity,expected.version);
+      if (!r) {
+        const prior = partials?.get(identity);
+        const retry = prior ? part.balloons.filter((_,i)=>!prior[i]) : part.balloons;
+        const active = prior ? Contract.normalizeRequest({...part, balloons:retry}) : part;
+        const merge = fresh => {
+          if (!prior) return fresh;
+          let j = 0;
+          return prior.map(v => v || fresh[j++]);
+        };
+        const draft = values => {
+          abortIfNeeded(signal);
+          const tmp = translations.slice();
+          tmp.splice(a, b-a, ...merge(values));
+          const shown = expand(tmp);
+          onPartial?.(bubbles.map((x,i)=>({...x,tr:shown[i],engine:'opus'})));
+        };
+        const input = hybrid ? {draft} : extra ? await extra(active) : undefined;
         abortIfNeeded(signal);
-        const tmp=translations.slice();
-        tmp.splice(a,values.length,...values);
-        const shown=expand(tmp);
-        onPartial?.(bubbles.map((x,i)=>({...x,tr:shown[i],engine:'opus'})));
-      };
-      if(!r){r=await translator.translate(part,signal,expected,hybrid?{draft}:extra);abortIfNeeded(signal);r={...r,translations:Contract.settle(r.translations,part)};
-        // Çevrilemeyen balon (null) içeren yanıt önbelleğe girmez; sayfa yenilenince yeniden denenir.
-        if(r.skipCache)cacheable=false;
-        if(!r.skipCache&&ranges.length>1&&!r.translations.includes(null))await cache.put('tr',await Contract.storageIdentity(r.engine,part),r,r.engine.version);}
+        r = await translator.translate(active,signal,expected,input);
+        abortIfNeeded(signal);
+        r = {...r, translations:merge(Contract.settle(r.translations,active))};
+        if (r.skipCache || (prior && r.engine.id !== expected.id)) cacheable = false;
+        if (r.translations.includes(null)) {
+          cacheable = false;
+          if (partials && r.engine.id === expected.id && r.translations.some(Boolean)) {
+            partials.set(identity,r.translations);
+            if (partials.size>40) partials.delete(partials.keys().next().value);
+          }
+        } else {
+          partials?.delete(identity);
+          if (!r.skipCache && (!prior || r.engine.id===expected.id) && ranges.length>1)
+            await cache.put('tr',await Contract.storageIdentity(r.engine,part),r,r.engine.version);
+        }
+      }
       for(let i=a;i<b;i++)translations[i]=r.translations[i-a];
       for(const w of r.warnings||[])if(!warnings.includes(w))warnings.push(w);
       engines.push(r.engine);
@@ -747,6 +578,7 @@
   class Pipeline {
     constructor(deps) {
       this.deps = deps;
+      this.partials = new Map();
     }
     /** İki görsele yayılmış cümle: ham parçalar tek cümle çevrilir (önbellekli), Türkçesi parçalara bölünür. */
     async translateJoined(texts,signal,previous){const {translator,cache,settings}=this.deps;
@@ -754,18 +586,13 @@
       const description=await translator.describe(signal);
       if(previous?.length) {
         if(description.engine.id==='claude')request.previous=previous;
-        if(description.engine.id==='hybrid' && globalThis.MangaFlowHybrid.needsPrior(request))request.previous=previous.slice(-1);
+        if(description.engine.id==='hybrid' && globalThis.MangaFlowHybrid.needsPrior(request))request.previous=previous.slice(-3);
       }
       const identity=await Contract.storageIdentity(description.engine,request);let r=await cache.get('tr',identity,description.engine.version);
       if(signal)abortIfNeeded(signal);
       if(!r){r=await translator.translate(request,signal,description.engine);if(signal)abortIfNeeded(signal);Contract.validate(r.translations,request);if(!r.skipCache)await cache.put('tr',await Contract.storageIdentity(r.engine,request),r,r.engine.version);}
       return { parts:Contract.splitTranslation(r.translations[0],texts), engine:r.engine.id };}
-    async readImage(img, signal, timing) {
-      const {ocr, cache} = this.deps;
-      if (img.naturalWidth > 8192 || img.naturalWidth * img.naturalHeight > 180000000) {
-        throw new PermanentError("Görsel güvenli bellek sınırını aşıyor");
-      }
-      const url = img.currentSrc || img.src;
+    async download(url, signal) {
       let data;
       try {
         const response = await fetch(url, {signal});
@@ -795,17 +622,20 @@
         }
       }
       abortIfNeeded(signal);
-      const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(data))),b=>b.toString(16).padStart(2,'0')).join('');
-      const key=digest;
+      return data;
+    }
+    async readImage(img, signal, timing, source, read, picture) {
+      const {ocr, cache, settings} = this.deps;
+      const key = source?.key || await digestOf(new TextEncoder().encode(await read()));
       abortIfNeeded(signal);
-      // Satır geometrisi ve görünüm bilgisi eklendiğinden önceki OCR kayıtları bir kez yenilenir.
       const ocrCacheVersion = ocr.version + '-appearance3';
       let bubbles = await cache.get("ocr", key, ocrCacheVersion);
-      timing.ocrCacheHit=!!bubbles;const ocrStart=performance.now();
+      timing.ocrCacheHit = !!bubbles;
+      const ocrStart = performance.now();
       if (!bubbles) {
         abortIfNeeded(signal);
         this.deps.warmup?.();
-        const res = await ocr.recognize(data, signal);
+        const res = await ocr.recognize(await read(), signal);
         abortIfNeeded(signal);
         const grouped = dedupeBubbles(groupLines(dedupeBubbles(res.lines), {rtl: this.deps.rtl}));
         const imageId = hash53(key);
@@ -819,59 +649,139 @@
           confidence: g.confidence
         }));
         try {
-          bubbles = await sampleBalloonAppearance(data, bubbles, signal);
+          bubbles = await sampleBalloonAppearance(picture,bubbles,signal,settings);
         } catch {
           abortIfNeeded(signal);
+          this.deps.onWarning?.('Yazı görünümü okunamadı, standart yazı kullanıldı.');
         }
+        abortIfNeeded(signal);
         await cache.put("ocr", key, bubbles, ocrCacheVersion);
       }
       timing.ocrMs = performance.now() - ocrStart;
-      return {data, bubbles: sortReadingOrder(bubbles, this.deps.rtl)};
+      return sortReadingOrder(bubbles,this.deps.rtl);
     }
-    async process(img, signal, onPartial, isVisible = () => true, imageState = img, contextFor) {
+    async process(img,signal,onPartial,isVisible=()=>true,imageState=img,contextFor) {
       abortIfNeeded(signal);
-      const timing = {started: performance.now(), ocrMs: 0, translationMs: 0, ocrCacheHit: false};
-      const {translator, cache, prepared} = this.deps;
-      // Ön çeviriden sonra yalnızca OCR sonuçlarını paylaş. Kaynak pikselleri bellekte tutma.
-      let bubbles = prepared?.get(imageState);
-      let data;
-      if (bubbles) {
-        timing.ocrCacheHit = true;
-      } else {
-        ({data, bubbles} = await this.readImage(img, signal, timing));
+      const timing = {started:performance.now(),ocrMs:0,translationMs:0,ocrCacheHit:false,translationCacheHits:0};
+      const {prepared} = this.deps;
+      if (img.naturalWidth>8192 || img.naturalWidth*img.naturalHeight>pixelBudget())
+        throw new PermanentError('Görsel bu cihazın güvenli bellek sınırını aşıyor.');
+      const url = img.currentSrc || img.src;
+      let data, bubbles = prepared?.get(imageState);
+      const read = () => data ??= this.download(url,signal);
+      const loaded = bubbles ? null : await imageSource(img,signal);
+      const picture = pictureSource(loaded,read);
+      try {
+        if (bubbles) timing.ocrCacheHit=true;
+        else {
+          bubbles = await this.readImage(img,signal,timing,loaded,read,picture);
+          abortIfNeeded(signal);
+          prepared?.set(imageState,bubbles);
+        }
+        if (this.deps.settings.translationMode !== 'claude') data=undefined;
+        if (!bubbles.length) {
+          this.deps.onTiming?.({...timing,totalMs:performance.now()-timing.started});
+          return [];
+        }
+        const edits = await this.deps.corrections?.load(bubbles).catch(() => {
+          this.deps.onWarning?.('Kayıtlı düzeltmeler okunamadı.');
+          return new Map();
+        }) || new Map();
         abortIfNeeded(signal);
-        prepared?.set(imageState, bubbles);
+        const saved = b => edits.has(b.id) ? {...b, tr:edits.get(b.id), issue:null, edited:true} : b;
+        const groups = Contract.continuationGroups(bubbles).filter(g=>g.some(i=>!edits.has(bubbles[i].id)));
+        if (!groups.length) {
+          this.deps.onTiming?.({...timing,totalMs:performance.now()-timing.started});
+          return bubbles.map(saved);
+        }
+        const final = await this.translateGroups({bubbles,groups,timing,picture,signal,
+          onPartial:onPartial ? rows=>onPartial(rows.map(saved)) : null,isVisible,contextFor});
+        const result = final.map(saved);
+        abortIfNeeded(signal);
+        this.deps.onResult?.(img,result);
+        this.deps.onTiming?.({...timing,totalMs:performance.now()-timing.started});
+        return result;
+      } finally {
+        picture.close();
       }
-      if (this.deps.settings.translationMode !== 'claude') data = undefined;
-      if (bubbles.length === 0){this.deps.onTiming?.({...timing,totalMs:performance.now()-timing.started});return [];}
-      // Birden çok balona bölünmüş cümle tek parça çevrilir, Türkçesi balonlara paylaştırılır ("IS IT JUST ME," + "OR HAS THE VP...").
-      const groups=Contract.continuationGroups(bubbles),expand=trs=>{const out=new Array(bubbles.length).fill(null);groups.forEach((g,k)=>{if(trs[k]==null)return;const parts=g.length>1?Contract.splitTranslation(trs[k],g.map(i=>bubbles[i].text)):[trs[k]];g.forEach((i,j)=>out[i]=parts[j]);});return out;};
-      const request=Contract.normalizeRequest({balloons:groups.map(g=>({id:bubbles[g[0]].id,text:Contract.prepareSource(Contract.joinSources(g.map(i=>bubbles[i].text)),this.deps.settings.glossary)})),glossary:this.deps.settings.glossary});
-      const description=await translator.describe(signal);abortIfNeeded(signal);
-      for(const warning of description.warnings)this.deps.onWarning?.(warning);
-      if ((description.engine.id==='claude'||(description.engine.id==='hybrid' && globalThis.MangaFlowHybrid.needsPrior(request))) && contextFor) {
-        const previous = await contextFor(bubbles);
+    }
+    async translateGroups({bubbles,groups,timing,picture,signal,onPartial,isVisible,contextFor}) {
+      const {settings,cache,translator} = this.deps;
+      const rows = groups.map(g=>({
+        id:bubbles[g[0]].id,
+        text:Contract.prepareSource(Contract.joinSources(g.map(i=>bubbles[i].text)),settings.glossary)
+      }));
+      const description = await translator.describe(signal);
+      abortIfNeeded(signal);
+      for (const warning of description.warnings||[]) this.deps.onWarning?.(warning);
+      const expected = description.engine;
+      const claude = expected.id==='claude', hybrid = expected.id==='hybrid';
+      const out = bubbles.map(b=>({...b,tr:null}));
+      let previous = [];
+      const trStart = performance.now();
+      // Claude görüntü parçalarının toplam boyutunu da sınırla.
+      for (const [start,end] of splitBatches(rows,claude ? 32 : 256)) {
         abortIfNeeded(signal);
-        if (previous.length) request.previous = description.engine.id==='hybrid'?previous.slice(-1):previous;
+        const request = Contract.normalizeRequest({balloons:rows.slice(start,end),glossary:settings.glossary});
+        if (contextFor && (claude || (hybrid && globalThis.MangaFlowHybrid.needsPrior(request)))) {
+          if (!start) previous = await contextFor(bubbles);
+          if (previous.length) request.previous=Contract.dialogue(previous,hybrid ? 3 : settings.memoryDepth);
+          abortIfNeeded(signal);
+        }
+        const batch = groups.slice(start,end);
+        const expand = translations => {
+          const tr = out.map(b=>b.tr);
+          batch.forEach((g,k)=>{
+            if (translations[k]==null) return;
+            const parts=g.length>1 ? Contract.splitTranslation(translations[k],g.map(i=>bubbles[i].text)) : [translations[k]];
+            g.forEach((i,j)=>tr[i]=parts[j]);
+          });
+          return tr;
+        };
+        const identity=await Contract.storageIdentity(expected,request);
+        let response=await cache.get('tr',identity,expected.version);
+        if (response) timing.translationCacheHits+=batch.reduce((n,g)=>n+g.length,0);
+        else {
+          const extra = claude ? async active => {
+            const ids = new Set(active.balloons.map(b=>b.id));
+            const needed = batch.filter(g=>ids.has(bubbles[g[0]].id));
+            const crops=await balloonCrops(picture,bubbles,needed,signal).catch(()=>{
+              abortIfNeeded(signal);
+              this.deps.onWarning?.('Kırpıntı hazırlanamadı, Claude yalnızca metni kullanacak.');
+              return {};
+            });
+            return {crops};
+          } : undefined;
+          const job = await translateProgressively({request,bubbles,translator,cache,expected,signal,expand,extra,
+            partials:this.partials,plan:claude?[256]:planFor(expected.id,isVisible()),
+            onPartial:onPartial ? result=>{
+              abortIfNeeded(signal);
+              timing.firstPartialMs ??= performance.now()-timing.started;
+              onPartial(result);
+            } : null});
+          abortIfNeeded(signal);
+          response=job.full;
+          if (job.complete&&!response.translations.includes(null)) {
+            const actual=await Contract.storageIdentity(response.engine,request);
+            await cache.put('tr',actual,response,response.engine.version);
+          }
+          timing.providerMetrics=response.metrics;
+        }
+        for (const warning of response.warnings||[]) this.deps.onWarning?.(warning);
+        const dictionary=Contract.protectedGlossary(request),expanded=expand(response.translations);
+        batch.forEach((g,k)=>{
+          const tr=response.translations[k], input=request.balloons[k];
+          const found=Contract.issue(tr,input,dictionary);
+          for (const i of g) out[i]={...bubbles[i],tr:expanded[i],issue:found?.message||null,engine:response.engine.id};
+          if ((hybrid || (claude && settings.chapterMemory)) && tr && !found)
+            previous.push({en:input.text,tr});
+        });
+        previous=previous.slice(hybrid ? -3 : -12);
+        timing.engine=response.engine;
+        if (end<rows.length) onPartial?.(out.slice());
       }
-      const identity=await Contract.storageIdentity(description.engine,request),tver=description.engine.version;
-      const trStart=performance.now();let response=await cache.get('tr',identity,tver);
-      timing.translationCacheHits=response?bubbles.length:0;
-      // Claude tek istekte bütün görseli görür (bağlam ve ücret için); balon kırpıntıları ancak önbellekte yoksa hazırlanır.
-      const claude=!response&&description.engine.id==='claude',extra=claude?{crops:await balloonCrops(data,bubbles,groups).catch(()=>({}))}:undefined;if(claude)abortIfNeeded(signal);
-      if(!response){response=await translateProgressively({request,bubbles,translator,cache,expected:description.engine,signal,expand,extra,plan:claude?[256]:planFor(description.engine.id,isVisible()),
-          onPartial:onPartial?(result)=>{abortIfNeeded(signal);if(timing.firstPartialMs==null)timing.firstPartialMs=performance.now()-timing.started;onPartial(result);}:null});
-        abortIfNeeded(signal);
-        // Yalnızca tüm balonlar aynı motorla çevrildiyse tam yanıt tam istek kimliğiyle önbelleğe girer; kısmi sonuç asla tam sayılmaz.
-        if(response.complete&&!response.full.translations.includes(null)){const actualIdentity=await Contract.storageIdentity(response.full.engine,request);await cache.put('tr',actualIdentity,response.full,response.full.engine.version);}
-        response=response.full;}
-      for(const warning of response.warnings||[])this.deps.onWarning?.(warning);
-      if(response.translations.includes(null))this.deps.onWarning?.('Bazı balonlar çevrilemedi; özgün metinleri bırakıldı.');
-      const dictionary=Contract.protectedGlossary(request),issues=new Array(bubbles.length).fill(null);
-      groups.forEach((g,k)=>{const found=Contract.issue(response.translations[k],request.balloons[k],dictionary);if(found)for(const i of g)issues[i]=found.message;});
-      const expanded=expand(response.translations),result=bubbles.map((b,i)=>({...b,tr:expanded[i],issue:issues[i],engine:response.engine.id}));
-      abortIfNeeded(signal);this.deps.onResult?.(img,result);timing.engine=response.engine;timing.providerMetrics=timing.translationCacheHits?null:response.metrics;
-      timing.translationMs=performance.now()-trStart;this.deps.onTiming?.({...timing,totalMs:performance.now()-timing.started});return result;
+      timing.translationMs=performance.now()-trStart;
+      return out;
     }
   }
   const MAX_ATTEMPTS = 3;
@@ -880,7 +790,12 @@
     const session = new AbortController();
     let settings = { ...DEFAULT_SETTINGS };
     const cache = new Cache();
-    const overlay = new OverlayRenderer();
+    const corrections = new Corrections(chrome.storage.local,hash53(location.origin));
+    const overlay = new OverlayRenderer({onEdit(img,bubble,index,value) {
+      const row=results.get(img)?.[index];
+      if (row && row.id===bubble.id) Object.assign(row,{edited:true,tr:value,issue:null});
+      void corrections.write(bubble,value).catch(()=>onWarning('Elle yapılan düzeltme kaydedilemedi.'));
+    }});
     const ocr = new RealOcr();
     let translator = new RealTranslator(settings);
     let lastEngine='Henüz çeviri yapılmadı';const warnings=[];
@@ -912,14 +827,15 @@
       const placed=(b,rect)=>({text:b.text,box:{x:rect.left+b.box.x*rect.width,y:rect.top+b.box.y*rect.height,w:b.box.w*rect.width,h:b.box.h*rect.height}});
       if(p.box.y+p.box.h<0.6||c.box.y>0.4||!Contract.canJoinBalloons(placed(p,r),placed(c,q)))return;
       const parts=[...ga.map(i=>A[i]),...gb.map(i=>B[i])],texts=parts.map(b=>b.text),epoch=memory.epoch;
+      if (parts.some(b=>b.edited)) return;
       const previous=usingMemory()?memory.collect(ordered(),prevImg,settings.memoryDepth):[];
       const sig=generation+':'+hash53(JSON.stringify([texts,previous]));
       let tr=stitchCache.get(sig);
       if(!tr){if(stitching.has(sig))return;stitching.add(sig);const gen=generation;
-        try{tr=await pipeline.translateJoined(texts,session.signal,previous);}catch{return;}finally{stitching.delete(sig);}
+        try{tr=await pipeline.translateJoined(texts,session.signal,previous);}catch{if(!session.signal.aborted && gen===generation)onWarning("Sayfalar arası cümle birleştirilemedi.");return;}finally{stitching.delete(sig);}
         if(gen!==generation||epoch!==memory.epoch)return;stitchCache.set(sig,tr);if(stitchCache.size>500)stitchCache.delete(stitchCache.keys().next().value);}
       const byId=new Map(parts.map((b,i)=>[b.id,tr.parts[i]]));
-      for(const [im,list] of [[prevImg,results.get(prevImg)],[img,results.get(img)]]){if(!list)continue;const next=list.map(b=>byId.has(b.id)?{...b,tr:byId.get(b.id),engine:tr.engine,issue:null}:b);
+      for(const [im,list] of [[prevImg,results.get(prevImg)],[img,results.get(img)]]){if(!list)continue;const next=list.map(b=>!b.edited && byId.has(b.id)?{...b,tr:byId.get(b.id),engine:tr.engine,issue:null}:b);
         results.set(im,next);
         if(usingMemory() && memory.pages.has(im))memory.pages.set(im,next);
         if(completedElements.has(im)&&im.isConnected)overlay.render(im,next);}
@@ -934,12 +850,12 @@
       timings.push(t);if(timings.length>100)timings.shift();};
     const isGemma=()=>settings.translationMode==='ollama';
     let prepared = new WeakMap();
-    const makePipeline=()=>new Pipeline({ ocr, translator, cache, warmup, prepared: isGemma() && settings.quickPreview ? prepared : undefined, rtl: settings.readingDirection === "rtl", onTiming, settings, onResult, onWarning });
+    const makePipeline=()=>new Pipeline({ ocr, translator, cache, corrections, warmup, prepared: isGemma() && settings.quickPreview ? prepared : undefined, rtl: settings.readingDirection === "rtl", onTiming, settings, onResult, onWarning });
     let pipeline = makePipeline();
     // Hızlı ön çeviri: OCR + Chrome çevirisi kendi kuyruğunda; bitince aynı görsel TranslateGemma kuyruğuna girer (OCR önbellekten gelir).
     let previewTranslator=null,previewPipeline=null,previews=new WeakMap();
     function resetPreview(){previewQueue.cancelAll({includeRunning:true});previewTranslator?.local?.destroy();previewTranslator=previewPipeline=null;previews=new WeakMap();
-      if(isGemma()&&settings.quickPreview&&globalThis.MangaFlowChrome){previewTranslator=new PreviewTranslator(settings);previewPipeline=new Pipeline({ocr,translator:previewTranslator,cache,prepared,rtl:settings.readingDirection==='rtl',settings});}}
+      if(isGemma()&&settings.quickPreview&&globalThis.MangaFlowChrome){previewTranslator=new PreviewTranslator(settings);previewPipeline=new Pipeline({ocr,translator:previewTranslator,cache,corrections,prepared,rtl:settings.readingDirection==='rtl',settings});}}
     /** TranslateGemma'dan henüz gelmeyen (veya kullanılamayan) balonlarda ön çeviri kalır. */
     function withPreview(img,list){const byId=new Map((previews.get(img)||[]).map(b=>[b.id,b]));return list.map(b=>{const p=b.tr==null?byId.get(b.id):null;return p?.tr?{...b,tr:p.tr,issue:p.issue}:b;});}
     let engineState='Motorlar ilk görselde yüklenir';
@@ -947,7 +863,11 @@
     function pollEngineState(){if(!warmed)return;chrome.runtime.sendMessage({type:'engine',op:'state'}).then(r=>{engineState=r?.result||r?.error||'Motor yanıt vermiyor';}).catch(e=>engineState=e.message);}
     const errors = [];
     const attempts = /* @__PURE__ */ new Map();
-    let manualRun=false;
+    let manualRun = null;
+    // Tek seferlik komut yalnızca o anda DOM'da bulunan resim ve kaynak çifti içindir.
+    const manualTarget = img => manualRun?.get(img) === (img.currentSrc || img.src) && !!manualRun;
+    const permitted = img => settings.autoTranslate || manualTarget(img);
+    let partialElements = new WeakSet();
     let completedElements = new WeakSet();
     const retryAfter = new Map();
     let clearing = false;
@@ -976,7 +896,8 @@
       baseSettings = sanitizeSettings(next);
       settings = {...baseSettings, glossary: Memory.merge(baseSettings.glossary, seriesTerms)};
       if (wasMemory !== usingMemory()) memory.clear();
-      if(wasAuto&&!settings.autoTranslate){manualRun=false;generation++;queue.cancelAll({includeRunning:true});previewQueue.cancelAll({includeRunning:true});}
+      if (!wasAuto && settings.autoTranslate) manualRun=null;
+      if(wasAuto&&!settings.autoTranslate){manualRun=null;generation++;queue.cancelAll({includeRunning:true});previewQueue.cancelAll({includeRunning:true});}
       // Ön çeviri açıkken TranslateGemma görselleri tek tek bitirir; görünen görsel sırayı paylaşmaz.
       queue.setConcurrency(isGemma()&&settings.quickPreview?1:concurrencyFor(settings.profile));
       overlay.setShowOriginal(settings.showOriginal);
@@ -985,6 +906,7 @@
       overlay.setMatchTextColor(settings.matchTextColor);
       overlay.setOverlayFont(settings.overlayFont);
       if (settings.debugMock !== prevMock || settings.readingDirection!==prevDirection || JSON.stringify(Contract.options(settings))!==prevTranslation || generation === 0) {
+        if (generation > 0) manualRun=null;
         generation++;queue.cancelAll({includeRunning:true});
         memory.clear();
         stitchCache.clear();
@@ -994,6 +916,7 @@
         pipeline = makePipeline();
         warnings.length=0;resetPreview();
         completedElements = new WeakSet();
+        partialElements = new WeakSet();
         attempts.clear();
         retryAfter.clear();
         permanentKeys.clear();
@@ -1019,13 +942,13 @@
     function matchingImages(key) {
       const images = [];
       for (const [img, state] of watcher.states) {
-        if (state.key === key && inChapter(img) && state.src === (img.currentSrc || img.src) && img.isConnected) images.push(img);
+        if (state.key === key && inChapter(img) && state.src === (img.currentSrc || img.src) && img.isConnected && permitted(img)) images.push(img);
       }
       return images;
     }
     function schedule(img, prio) {
       const state = watcher.states.get(img);
-      if (changingSeries || clearing || !state || !inChapter(img) || completedElements.has(img) || state.src !== (img.currentSrc || img.src)) return;
+      if (changingSeries || clearing || !state || !permitted(img) || !inChapter(img) || completedElements.has(img) || state.src !== (img.currentSrc || img.src)) return;
       const key = state.key;
       if (permanentKeys.has(key) || retryAfter.get(key) > Date.now()) return;
       // Bir anahtarı izleyen birden çok öğe, işlemin bitişini yalnızca bir kez ele alır.
@@ -1078,13 +1001,22 @@
               if (!completedElements.has(element)) overlay.render(element, withPreview(element, partial));
             }
           }, () => matchingImages(key).some(element => watcher.states.get(element).prio === 0), watcher.states.get(target), job ? bubbles =>
-            settings.translationMode==='hybrid' ? (job.epoch===memory.epoch?memory.collect(ordered(),target,1,false,bubbles.map(b=>b.id)):[]) :
+            settings.translationMode==='hybrid' ? (job.epoch===memory.epoch?memory.collect(ordered(),target,3,false,bubbles.map(b=>b.id)):[]) :
             memory.before(ordered,target,settings.memoryDepth,bubbles.map(b=>b.id),signal,job.epoch) : undefined);
           if (gen !== generation || signal.aborted) return;
           for (const element of matchingImages(key)) {
             if (completedElements.has(element)) continue;
             const shown = withPreview(element, result);
             overlay.render(element, shown);
+            if (result.some(b=>!b.tr?.trim())) {
+              // Ücretli mod dahil, kullanıcı istemeden kısmi sonuçları yeniden gönderme.
+              partialElements.add(element);
+              permanentKeys.add(key);
+              results.set(element,shown);
+              onWarning('Bazı balonlar çevrilemedi. Eksikleri denemek için Geçerli sayfayı çevir düğmesini kullanın.');
+              continue;
+            }
+            partialElements.delete(element);
             completedElements.add(element);
             results.set(element, shown);
             if (job && usingMemory()) memory.record(element, result, job.epoch);
@@ -1099,6 +1031,13 @@
         if (res !== "error" || gen !== generation) return;
         const n = (attempts.get(key) ?? 0) + 1;
         attempts.set(key, n);
+        // Claude her denemede ücret alabilir: hata sonrası kendiliğinden yeniden gönderilmez.
+        if (settings.translationMode === 'claude') {
+          permanentKeys.add(key);
+          retryAfter.delete(key);
+          onWarning('Claude çevirisi tamamlanamadı. Yeniden denemek için Geçerli sayfayı çevir düğmesini kullanın.');
+          return;
+        }
         if (permanentKeys.has(key) || n >= MAX_ATTEMPTS) {
           permanentKeys.add(key);
           retryAfter.delete(key);
@@ -1111,9 +1050,9 @@
       if (!queue.has(key) && !previewQueue.has(key)) return;
       let priority = Infinity;
       for (const [img, state] of watcher.states) {
-        if (state.key !== key || completedElements.has(img)) continue;
+        if (!permitted(img) || state.key !== key || completedElements.has(img)) continue;
         if (state.prio !== null) priority = Math.min(priority, state.prio);
-        else if (manualRun) priority = Math.min(priority, 2);
+        else if (manualTarget(img)) priority = Math.min(priority, 2);
       }
       for (const jobs of [queue, previewQueue]) {
         if (priority === Infinity) jobs.cancel(key);
@@ -1126,10 +1065,11 @@
       onChange: (img, prio) => {
         const {key} = watcher.states.get(img);
         if (queue.has(key) || previewQueue.has(key)) updatePriority(key);
-        else if (prio !== null && settings.autoTranslate) schedule(img, prio);
+        else if ((prio !== null && settings.autoTranslate)||manualTarget(img)) schedule(img, prio ?? 2);
       },
       onRemove: (img, key) => {
         completedElements.delete(img);
+        partialElements.delete(img);
         results.delete(img);
         memory.remove(img);
         previews.delete(img);
@@ -1145,7 +1085,7 @@
     // Kaydırma ve takip parametreleri bölüm kimliğini değiştirmez.
     function newChapter() {
       translator.hybrid?.clear();
-      manualRun=false;warnings.length=0;
+      manualRun=null;warnings.length=0;
       permanentKeys.clear();
       attempts.clear();
       retryAfter.clear();
@@ -1174,9 +1114,8 @@
         applySettings(baseSettings);
       }
       if (changes[KEY]) {
-        const opts = Contract.memoryOptions(changes[KEY].newValue);
-        if (opts.chapterMemory !== settings.chapterMemory || opts.memoryDepth !== settings.memoryDepth)
-          applySettings({...baseSettings,...opts});
+        try { applySettings(changes[KEY].newValue || {}); }
+        catch { applySettings({autoTranslate:false}); onWarning("Geçersiz ayarlar nedeniyle çeviri duraklatıldı."); }
       }
     }
     chrome.storage.onChanged.addListener(storageChanged);
@@ -1212,7 +1151,7 @@
       const candidates = [];
       const now = Date.now();
       for (const [img, {key, prio}] of watcher.states) {
-        if (!inChapter(img) || (!manualRun && prio === null) || completedElements.has(img) || permanentKeys.has(key)
+        if (!inChapter(img) || (!manualTarget(img) && (!settings.autoTranslate || prio === null)) || completedElements.has(img) || permanentKeys.has(key)
             || retryAfter.get(key) > now || queue.has(key) || previewQueue.has(key)) continue;
         candidates.push({img, priority: prio ?? 2});
       }
@@ -1235,11 +1174,12 @@
       window.addEventListener("hashchange", onNavEvent);
     }
     function status() {
-      let total = 0, done = 0, failed = 0;
+      let total = 0, done = 0, failed = 0, partial = 0;
       for (const [img, state] of watcher.states) {
         if (!inChapter(img)) continue;
         total++;
         if (completedElements.has(img)) done++;
+        else if (partialElements.has(img)) partial++;
         else if (permanentKeys.has(state.key)) failed++;
       }
       return {
@@ -1248,7 +1188,7 @@
         queued: queue.pendingCount + previewQueue.pendingCount,
         running: queue.runningCount + previewQueue.runningCount,
         done,
-        failed,
+        failed, partial,
         ocrEngine: ocr.id,
         translator: translator.id,
         engineState,
@@ -1266,7 +1206,11 @@
             pollEngineState();reply({ ok: true, status: status() });
             break;
           case "translateNow":
-            manualRun = true;
+            manualRun = new WeakMap();
+            for (const img of document.querySelectorAll('img')) {
+              const src=img.currentSrc || img.src;
+              if (src && !img.closest('#'+HOST_ID)) manualRun.set(img,src);
+            }
             permanentKeys.clear();
             attempts.clear();
             retryAfter.clear();
@@ -1293,7 +1237,7 @@
               return true;
             }
           case "chapterPreview":
-            reply({ok:true, pairs:usingMemory() ? memory.collect(ordered(),memory.last,settings.translationMode==='hybrid'?1:settings.memoryDepth,true) : []});
+            reply({ok:true, pairs:usingMemory() ? memory.collect(ordered(),memory.last,settings.translationMode==='hybrid'?3:settings.memoryDepth,true) : []});
             break;
           case "clearChapter":
             translator.hybrid?.clear();
@@ -1301,17 +1245,24 @@
             stitchCache.clear();
             reply({ok:true});
             break;
+          case "clearCorrections":
+            void corrections.clear().then(()=>{
+              reply({ok:true,status:status()});
+            }).catch(e=>reply({ok:false,error:e.message}));
+            return true;
           case "clearCache":
             translator.hybrid?.clear();
             memory.clear();
             clearing = true;
             generation++;
-            manualRun = false;
+            manualRun = null;
             queue.cancelAll({includeRunning: true});
             prepared = new WeakMap();
             pipeline = makePipeline();
             resetPreview();
-            void cache.clear().then(() => {
+            void Promise.all([cache.clear(),chrome.runtime.sendMessage({type:'clearEngineCache'}).then(r=>{
+              if(!r?.ok) throw Error(r?.error || 'Motor önbelleği temizlenemedi.');
+            })]).then(() => {
               attempts.clear();
               permanentKeys.clear();
               retryAfter.clear();
@@ -1319,7 +1270,13 @@
               errors.length = 0;
               warnings.length = 0;
               completedElements = new WeakSet();
+              partialElements = new WeakSet();
               overlay.clear();
+              // Claude modunda temizlik, sayfadaki görselleri kendiliğinden yeniden ücretli çeviriye göndermez.
+              if (settings.translationMode === 'claude') {
+                for (const state of watcher.states.values()) permanentKeys.add(state.key);
+                onWarning('Önbellek temizlendi. Bu sayfayı Claude ile yeniden çevirmek için Geçerli sayfayı çevir düğmesini kullanın.');
+              }
               reply({ok: true, status: status()});
             }).catch(error => reply({ok: false, error: String(error)}))
               .finally(() => { clearing = false; });

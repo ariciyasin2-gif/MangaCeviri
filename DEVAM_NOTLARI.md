@@ -1,3 +1,43 @@
+# MangaFlow 0.5.0
+
+## Claude maliyeti ve güvenlik
+
+- Claude'dan başka bir motora geçildiğinde açık sekmelerin tümü yeni motora geçer. Diğer sekmeler Claude'a istek göndermeye devam etmez.
+- Yeni API anahtarı yalnızca kısa sınama başarılı olursa kaydedilir. Hatalı anahtar, çalışan eski anahtarın yerini almaz.
+- Başarısız bir Claude isteği kendiliğinden yeniden gönderilmez. Yeniden denemek için **Geçerli sayfayı çevir** kullanılır. Eksik kalan balonlarda yalnızca eksik olanlar yeniden gönderilir.
+- Claude modunda **Önbelleği temizle**, açık sayfadaki görselleri kendiliğinden yeniden çeviriye göndermez.
+- Elle düzeltilen metinler bölüm hafızasına eklenmez, Claude'a veya hibrit bağlama gönderilmez.
+- Menüdeki gizlilik metni düzeltildi. OCR ve tam görsel cihazda işlenir. Claude seçiliyse balon metinleri ve kırpılmış balon görüntüleri Anthropic'e gönderilir.
+- Claude yapılandırılmış çıktıyı desteklemeyen bir modelde yalnızca o model için biçimsiz yanıta geçer. Diğer modeller etkilenmez.
+
+## Doğru sonuç ve izinler
+
+- Bazı balonları çevrilemeyen görsel tamamlanmış sayılmaz. Menüde kısmi sonuç olarak görünür.
+- Otomatik çeviri yalnızca **Bu sayfada etkinleştir** ile açıkça eklenen okuma sitelerinde çalışır. Görsel sunucuları için verilen izinler siteyi kendiliğinden etkinleştirmez.
+- Otomatik çeviri kapalıyken **Geçerli sayfayı çevir** yalnızca o an sayfadaki görselleri çevirir. Sonradan yüklenen görseller işlenmez.
+- Elle düzeltilen çeviriler sayfa yenilendikten sonra da korunur. **Elle düzeltmeleri sil** bunları önbellekten ayrı olarak temizler.
+
+## Bellek ve hız
+
+- Çeviri önbelleği her 50 kayıtta bütün kayıtları belleğe yüklemek yerine toplam boyutu izler ve gerektiğinde en eski kayıtları siler.
+- PaddleOCR bir dakika kullanılmazsa bellekten çıkarılır. En büyük görsel boyutu cihaz belleğine göre sınırlanır.
+- **Önbelleği temizle** OPUS-MT ve TranslateGemma'nın bellek içi önbelleklerini de boşaltır. Ollama model bilgisi 15 saniye saklanır ve her istekte yeniden sorgulanmaz.
+
+## Çeviri ve görünüm
+
+- Hibrit mod önceki üç İngilizce repliği bağlam olarak kullanır. İki replik birlikte incelenirken de önceki konuşma kullanılır.
+- Bağlamla çelişen deyim kısayolları atlanır. Kaynakta olmayan "dün", "yarın" veya "sonra" gibi eklemeler içeren öneriler reddedilir.
+- Düşük güvenli dikey ve hafif eğik satırlar için OCR bir kez döndürülerek yeniden denenir.
+- Arka plan kenarlarda güvenilir iki ton gösteriyorsa çeviri kutusu düz renk yerine ince bir geçişle kapatılır.
+
+## Testler ve bilinen sınırlar
+
+`npm test` 68 testi, `npm run test:ui` menüyü, `npm run test:toggle` iki sekmeli Claude ve önbellek senaryolarını sahte Claude yanıtlarıyla sınar. `npm run test:browser` gerçek PaddleOCR ve OPUS-MT ile çalışır. Gerçek Claude isteği gönderilmedi.
+
+İki gerçek manga görseliyle yapılan beş turluk okuma ölçümünde (`npm run test:reading`) her turda 25 grubun 17'si çevrildi. 8 grupta OPUS-MT çıktısı doğrulamadan geçemedi. Bu çeviri kalitesi sorunu sonraki sürümde ele alınacak. Canlı manga sitesinde uzun süreli okuma testi yapılmadı.
+
+---
+
 # MangaFlow 0.4.9
 
 ## Hibrit modda hız ve anlam

@@ -84,3 +84,10 @@ test('Claude geçmişi hedeflerden ayırır ve eski balonun çıktı olarak ekle
   extra=true;
   await assert.rejects(()=>client.translate('fixture',model,request),/kimlik/);
 });
+test('Elle düzeltilen balon bölüm hafızasına ve Claude bağlamına girmez',()=>{
+  const m = new ChapterMemory(), pages = [{},{}];
+  m.record(pages[0],[row(1),{...row(2),tr:'Kullanıcının yazdığı metin',edited:true},row(3)],m.epoch);
+  const pairs = m.collect(pages,pages[1],6);
+  assert.deepEqual(pairs.map(p=>p.tr),['Onu bul 1','Onu bul 3']);
+  assert.ok(!pairs.some(p=>p.tr.includes('Kullanıcının')));
+});

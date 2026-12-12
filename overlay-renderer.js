@@ -57,7 +57,7 @@
    * Yazı pikselleri azınlıkta olduğundan parlaklık ortancası zemini temsil eder; zemin rengi ortancanın
    * tarafındaki piksellerin ortalamasıdır. Metin rengi, zeminle daha yüksek kontrast veren siyah ya da beyazdır.
    */
-  function balloonColors(px) {
+  function balloonColors(px, width, height) {
     const n = Math.floor((px?.length ?? 0) / 4);
     if (!n) return null;
     const lum = new Float32Array(n);
@@ -72,8 +72,33 @@
     if (!k) return null;
     r = Math.round(r / k); g = Math.round(g / k); b = Math.round(b / k);
     const L = luminance(r, g, b), fg = contrast(L, 0) >= contrast(L, 1) ? "#111111" : "#ffffff";
-    const hex = v => v.toString(16).padStart(2, "0");
-    return { bg: `#${hex(r)}${hex(g)}${hex(b)}`, fg, dark: fg === "#ffffff", luminance: L };
+    const hex = v => Math.round(v).toString(16).padStart(2, "0"), color = rgb => `#${rgb.map(hex).join("")}`;
+    const result = { bg: color([r, g, b]), fg, dark: fg === "#ffffff", luminance: L };
+    // Kenar örnekleri güvenilir ve sakin iki ton gösteriyorsa, arkadaki düz dikdörtgen yerine ince gradient kullan.
+    if (Number.isInteger(width) && Number.isInteger(height) && width >= 8 && height >= 8 && width * height <= n) {
+      const edge = (side) => {
+        const strip = Math.max(2, Math.round((side === "top" || side === "bottom" ? height : width) * 0.08));
+        const values = [];
+        if (side === "top" || side === "bottom") {
+          const y0 = side === "top" ? 0 : height - strip;
+          for (let y = y0; y < y0 + strip; y++) for (let x = 0; x < width; x++) { const p = (y * width + x) * 4; values.push([px[p], px[p + 1], px[p + 2]]); }
+        } else {
+          const x0 = side === "left" ? 0 : width - strip;
+          for (let y = 0; y < height; y++) for (let x = x0; x < x0 + strip; x++) { const p = (y * width + x) * 4; values.push([px[p], px[p + 1], px[p + 2]]); }
+        }
+        const avg = [0, 0, 0]; for (const rgb of values) for (let c = 0; c < 3; c++) avg[c] += rgb[c] / values.length;
+        const rms = Math.sqrt(values.reduce((sum, rgb) => sum + rgb.reduce((s, v, c) => s + (v - avg[c]) ** 2, 0), 0) / (values.length * 3));
+        return {avg, rms};
+      };
+      const top = edge("top"), bottom = edge("bottom"), left = edge("left"), right = edge("right");
+      const vertical = Math.max(...top.avg.map((v, i) => Math.abs(v - bottom.avg[i]))), horizontal = Math.max(...left.avg.map((v, i) => Math.abs(v - right.avg[i])));
+      const pair = vertical >= horizontal ? [top, bottom, "180deg"] : [left, right, "90deg"];
+      const difference = Math.max(...pair[0].avg.map((v, i) => Math.abs(v - pair[1].avg[i])));
+      if (difference >= 7 && difference <= 42 && Math.max(pair[0].rms, pair[1].rms) <= 13) {
+        result.background = `linear-gradient(${pair[2]}, ${color(pair[0].avg)}, ${color(pair[1].avg)})`;
+      }
+    }
+    return result;
   }
   const DEFAULT_TEXT_STYLE = Object.freeze({weight: 700, italic: false});
   function percentile(hist, total, q) {
@@ -296,8 +321,10 @@
     overlayFont = '';
     loadingFonts = new Set();
     matchTextColor = true;
+    onEdit;
     onWindow = () => this.schedule();
-    constructor() {
+    constructor(options = {}) {
+      this.onEdit = typeof options.onEdit === "function" ? options.onEdit : undefined;
       this.host = document.createElement("div");
       this.host.id = HOST_ID;
       Object.assign(this.host.style, { position: "absolute", top: "0", left: "0", width: "0", height: "0", zIndex: "2147483000", pointerEvents: "none" });
@@ -375,7 +402,7 @@
       guard(el);
       el.style.position = "absolute";
       el.style.overflow = "hidden";
-      const spans = bubbles.map((b) => {
+      const spans = bubbles.map((b, index) => {
         const d = document.createElement("div");
         d.style.all = "initial";   // Sitenin CSS'i (div kuralları, yazı tipi, kenarlık) kutuları bozmasın.
         Object.assign(d.style, {
@@ -386,7 +413,7 @@
           justifyContent: "center",
           textAlign: "center",
           padding: "3px 6px",
-          background: snap(b.bg),
+          background: /^linear-gradient\((?:90|180)deg, #[\da-f]{6}, #[\da-f]{6}\)$/i.test(b.background || "") ? b.background : snap(b.bg),
           color: b.fg ?? "#111111",
           fontFamily: FONT,
           lineHeight: "1.15",
@@ -408,7 +435,7 @@
         if (b.confidence < 65 || b.issue) { const dot = document.createElement("span"); dot.style.all = "initial"; Object.assign(dot.style, { position: "absolute", top: "3px", right: "3px", width: "6px", height: "6px", borderRadius: "50%", background: "#f59e0b", boxShadow: "0 0 0 1.5px " + snap(b.bg) }); dot.title = b.issue ? "Çeviriyi kontrol edin: " + b.issue : "OCR emin değil; metin hatalı olabilir"; d.appendChild(dot); }
         d.addEventListener("mouseenter", () => { if (!d.dataset.editing) d.style.boxShadow = d.dataset.glow + ", 0 0 0 2px #8b5cf6aa"; });
         d.addEventListener("mouseleave", () => { if (!d.dataset.editing) d.style.boxShadow = d.dataset.glow; });
-        d.addEventListener("dblclick", (e) => { e.preventDefault(); e.stopPropagation(); this.edit(d, t, b); });
+        d.addEventListener("dblclick", (e) => { e.preventDefault(); e.stopPropagation(); this.edit(d, t, b, img, index); });
         el.appendChild(d);
         // Yumuşak belirme (yalnızca saydamlık: konum/boyut değişmez).
         if (!REDUCED_MOTION && d.animate && !known.has(b.id)) d.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: "ease-out" });
@@ -421,7 +448,7 @@
       this.position(layer);
     }
     /** Kutunun içinde düzenleme: Enter kaydeder, Esc vazgeçer, Shift+Enter yeni satır. Tuşlar siteye (sayfa kısayolları) gitmez. */
-    edit(d, t, b) {
+    edit(d, t, b, img, index) {
       if (d.dataset.editing) return;
       const before = t.textContent;
       d.dataset.editing = "1";
@@ -435,7 +462,14 @@
         for (const k of ["keyup", "keypress", "input"]) t.removeEventListener(k, stop, true);
         t.contentEditable = "false"; delete d.dataset.editing; d.style.boxShadow = d.dataset.glow;
         const text = t.textContent.trim();
-        if (save && text) { if (text !== before) b.edited = true; b.tr = text; t.textContent = text; } else t.textContent = before;
+        if (save && text) {
+          if (text !== before) {
+            b.edited = true;
+            b.tr = text;
+            try { this.onEdit?.(img, b, index, text); } catch (error) { console.error("MangaFlow düzenleme kaydı başarısız", error); }
+          }
+          t.textContent = text;
+        } else t.textContent = before;
         const l = [...this.layers.values()].find((x) => x.el === d.parentElement);
         if (l?.next) { const next = l.next; l.next = null; this.render(l.img, next); }
         else if (l) { l.lastW = -1; this.position(l); }
@@ -476,7 +510,7 @@
             continue;
           }
           const r = img.getBoundingClientRect();
-          if (r.bottom < -vh || r.top > vh * 2) continue;
+          if (r.bottom <= 0 || r.top >= vh) continue;
           this.position(l);
         }
       });
@@ -507,7 +541,7 @@
         const {stack, bundled} = this.fontFor(b);
         const estimated = this.matchTextStyle && b.textStyle ? b.textStyle : DEFAULT_TEXT_STYLE;
         const style = bundled ? {weight: 400, italic: !bundled.slanted && estimated.italic} : estimated;
-        const size = fitFontSize(w - 12, h - 6, b.tr, 8, 40, this.fontScale, style, stack), bg = snap(b.bg);
+        const size = fitFontSize(w - 12, h - 6, b.tr, 4, 40, this.fontScale, style, stack), bg = snap(b.bg);
         d.style.setProperty("font-family", stack, "important");
         d.style.setProperty("font-weight", String(style.weight), "important");
         d.style.setProperty("font-style", style.italic ? "italic" : "normal", "important");

@@ -8,9 +8,20 @@ test('Tekrar bellekten gelir; model özeti değişince eski çıktı kullanılma
  const c=new OllamaClient(async url=>url.endsWith('/api/tags')?Response.json({models:[{name:'translategemma:4b',digest}]}):(calls++,Response.json({done:true,message:{content:'Nereye gidiyorsun?'}})));
  await c.translate(request('Where are you going?'),opts);
  const r=await c.translate(request('Where are you going?'),opts);assert.equal(calls,1);assert.equal(r.metrics.memoHits,1);
- digest='b'.repeat(64);await c.translate(request('Where are you going?'),opts);assert.equal(calls,2);
+ digest='b'.repeat(64);c.clearCache();await c.translate(request('Where are you going?'),opts);assert.equal(calls,2);
  await assert.rejects(()=>c.translate(request('Where are you going?'),{ollamaEnabled:false}),/kapalı/);
  const ac=new AbortController();ac.abort();await assert.rejects(()=>c.translate(request('Where are you going?'),opts,ac.signal),{name:'AbortError'});
+});
+test('Model özeti kısa süreli saklanır; clearCache model ve çeviri belleğini temizler',async()=>{
+ let tags=0;const c=new OllamaClient(async url=>url.endsWith('/api/tags')?(tags++,Response.json({models:[{name:'translategemma:4b',digest:'c'.repeat(64)}]})):Response.json({done:true,message:{content:'Nereye gidiyorsun?'}}));
+ await c.describe(opts);await c.describe(opts);assert.equal(tags,1);c.clearCache();await c.describe(opts);assert.equal(tags,2);
+});
+test('İki hedefte önceki üç replik yalnızca bağlamdır, Gemma yalnız hedefleri üretir',async()=>{
+ const sent=[];const c=new OllamaClient(async(url,init)=>{if(url.endsWith('/api/tags'))return Response.json({models:[{name:'translategemma:4b',digest:'d'.repeat(64)}]});sent.push(JSON.parse(init.body));return Response.json({done:true,message:{content:'Nereye gitti?\nOna verdim.'}});});
+ const engine=await c.describe(opts),request={balloons:[{id:'1',text:'Where did he go?'},{id:'2',text:'I gave it to him.'}]};
+ const r=await c.refine(request,opts,undefined,engine,['He was here.','We saw him.','Then he left.']);
+ assert.deepEqual(r.translations,['Nereye gitti?','Ona verdim.']);assert.equal(r.metrics.context,3);
+ assert.match(sent[0].messages[0].content,/Earlier English dialogue for context only; do not translate it/);assert.match(sent[0].messages[0].content,/Then he left\.\n\nTranslate each following/);
 });
 test('Deyim yalnız tam replikte uygulanır; literal cümle ve kullanıcı sözlüğü modele gider',async()=>{
  let calls=0;

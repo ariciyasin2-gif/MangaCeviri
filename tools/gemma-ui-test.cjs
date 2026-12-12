@@ -20,6 +20,7 @@ const {chromium}=require('playwright'),fs=require('fs'),path=require('path'),ass
    tabs:{query:async()=>[{id:1}],sendMessage:async(_id,message)=>{
     if(message.type==='chapterPreview') return {ok:true,pairs};
     if(message.type==='clearChapter') pairs=[];
+    if(message.type==='clearCorrections')window.clearCorrectionsCount=(window.clearCorrectionsCount||0)+1;
     if(message.type==='saveSeries') series.glossary=structuredClone(message.glossary);
     if(message.type==='settingsChanged') window.lastSettingsMessage=structuredClone(message.settings);
     return {ok:true,status:status()};
@@ -33,7 +34,7 @@ const {chromium}=require('playwright'),fs=require('fs'),path=require('path'),ass
      return {ok:true,enabled:m.enabled};
     }
     if(m.type==='ollamaProbe')return {ok:!window.failProbe,error:'Ollama kapalı',result:{model:'translategemma:4b',version:'a'.repeat(64)}};
-    if(m.type==='claudeProbe'){window.claudeProbeCount++;return window.failClaudeProbe?{ok:false,error:'Claude API anahtarı geçersiz (401)'}:{ok:true,result:{model:'claude-haiku-5-5',sample:'Seni dinliyorum.'}};}
+    if(m.type==='claudeProbe'){window.claudeProbeCount++;window.lastProbeKey=m.key;return window.failClaudeProbe?{ok:false,error:'Claude API anahtarı geçersiz (401)'}:{ok:true,result:{model:m.model||'claude-haiku-5-5',sample:'Seni dinliyorum.'}};}
     return {ok:true,result:{supported:false}};
    }}
   };
@@ -124,11 +125,17 @@ const {chromium}=require('playwright'),fs=require('fs'),path=require('path'),ass
  await page.locator('#claudeKey').fill(fakeKey);await page.locator('#saveClaude').click();
  await page.waitForFunction(()=>document.querySelector('#claudeNote').textContent.includes('doğrulanamadı'));
  assert.equal(await mode.inputValue(),'claude');assert.ok(!(await page.locator('#claudeNote').innerText()).includes('Claude hazır'));
- assert.equal(await page.evaluate(async()=>Object.hasOwn(await chrome.storage.local.get('mangaflow.claudeKey'),'mangaflow.claudeKey')),true);
- console.log('PASS Claude sınama hatası hazır diye gösterilmez; sessizce OPUS seçilmez.');
+ assert.equal(await page.evaluate(async()=>Object.hasOwn(await chrome.storage.local.get('mangaflow.claudeKey'),'mangaflow.claudeKey')),false);
+ await page.evaluate(async()=>chrome.storage.local.set({'mangaflow.claudeKey':'sk-ant-old-key-preserved'}));
+ await page.locator('#claudeKey').fill(fakeKey+'new');await page.locator('#saveClaude').click();
+ await page.waitForFunction(()=>document.querySelector('#claudeNote').textContent.includes('kayıtlı anahtar korunuyor'));
+ assert.equal(await page.evaluate(async()=>(await chrome.storage.local.get('mangaflow.claudeKey'))['mangaflow.claudeKey']),'sk-ant-old-key-preserved');
+ await page.locator('#claudeKey').fill(fakeKey);
+ console.log('PASS Claude sınaması başarısız olunca yeni anahtar kaydedilmez ve OPUS sessizce seçilmez.');
 
  await page.evaluate(()=>window.failClaudeProbe=false);await page.locator('#saveClaude').click();await page.waitForFunction(()=>document.querySelector('#claudeNote').textContent.includes('Claude hazır'));
  assert.equal(await mode.inputValue(),'claude');await page.screenshot({path:path.join(__dirname,'gemma-ui-on.png'),fullPage:true});
+ assert.equal(await page.evaluate(async()=>Object.hasOwn(await chrome.storage.local.get('mangaflow.claudeKey'),'mangaflow.claudeKey')),true);
  console.log('PASS Kaydedilmiş sahte anahtarla başarılı sınama Claude motorunu seçer.');
 
  await page.locator('summary').filter({hasText:'Bölüm hafızası'}).click();
@@ -150,6 +157,9 @@ const {chromium}=require('playwright'),fs=require('fs'),path=require('path'),ass
  await page.locator('#saveSeries').click();
  await page.getByText('Seri sözlüğü temizlendi.').waitFor();
  console.log('PASS Hafıza seçimi, derinlik, önizleme ve temizleme. Seri sözlüğü genel ayarı değiştirmedi.');
+ await page.locator('#clearCorrections').click();await page.waitForFunction(()=>document.querySelector('#correctionNote').textContent.includes('silindi'));
+ assert.equal(await page.evaluate(()=>window.clearCorrectionsCount),1);
+ console.log('PASS Kalıcı elle düzeltmeler, bölüm ve görsel önbelleğinden ayrı komutla temizlenir.');
  await page.locator('#removeClaude').click();await page.waitForFunction(()=>document.querySelector('#translationMode').value==='opus');
  await mode.selectOption('claude');await page.waitForFunction(()=>!document.querySelector('#claudeBox').hidden);
  await page.evaluate(()=>window.allowPermission=false);await page.locator('#claudeKey').fill(fakeKey);const probesBefore=await page.evaluate(()=>window.claudeProbeCount);

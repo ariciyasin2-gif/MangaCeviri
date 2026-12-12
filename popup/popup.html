@@ -36,7 +36,7 @@
         <svg viewBox="0 0 48 48" width="44" height="44"><rect x="6" y="6" width="36" height="36" rx="10" fill="currentColor" opacity=".14"/><path d="M15 17h18M15 23h12M15 29h15" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><circle cx="35" cy="33" r="7" fill="currentColor"/><path d="m32 33 2.2 2.2L38.4 31" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </div>
       <h2>Bu sayfayı Türkçe oku</h2>
-      <p id="permNote" class="note">Etkinleştirmede, görselleri okuyabilmek için site erişim izni istenir. Görselleriniz hiçbir sunucuya gönderilmez.</p>
+      <p id="permNote" class="note">Her siteyi “Bu sayfada etkinleştir” ile ayrı ayrı ekleyin. Eski izinler otomatik etkinleştirilmez. Görseller başka bir kökenden geliyorsa o köken için ayrıca izin isteyin.</p>
       <button id="activate" class="btn primary block">Bu sayfada etkinleştir</button>
     </section>
 
@@ -121,7 +121,7 @@
         <button id="prepareChrome" class="btn soft block">Chrome çevirisini hazırla</button>
         <p id="chromeNote" class="note info" aria-live="polite">Chrome yerleşik çeviri kontrol ediliyor. Çeviri bu bilgisayarda yapılır; konuşma metni çeviri sunucusuna gönderilmez. İngilizce→Türkçe dil paketini ilk kullanımda Chrome indirir.</p>
         <div id="claudeBox" class="claude" hidden>
-          <p class="note">İsteğe bağlı. Açıkken balon metinleri ve balonların kırpılmış görüntüleri Anthropic'e gönderilir; ücret API hesabınızdan düşer. Tutar model ve içeriğe bağlıdır. OPUS-MT'ye dönüş yalnızca aşağıdaki seçeneğe izin verirseniz yapılır.</p>
+          <p class="note">İsteğe bağlı. OCR ve tam sayfa görseli bu cihazda işlenir. Claude seçilince yalnızca balon metinleri ve kırpılmış balon görüntüleri Anthropic'e gönderilir; API hesabınızdan ücret alınabilir. OPUS-MT'ye dönüş yalnızca aşağıdaki seçeneğe izin verirseniz yapılır.</p>
           <label class="field">API anahtarı<input id="claudeKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-..." /></label>
           <label class="field">Claude modeli
             <select id="claudeModel"><option value="claude-haiku-5-5">Haiku 5.5 (hızlı, ucuz, önerilen)</option><option value="claude-sonnet-5-5">Sonnet 5.5 (daha iyi, ~20 kat pahalı)</option><option value="claude-opus-5-5">Opus 5.5 (en iyi, ~40 kat pahalı)</option></select>
@@ -193,7 +193,9 @@
       <div class="footer-actions">
         <button id="deactivate" class="btn ghost">Bu sayfada kapat</button>
         <button id="clearCache" class="btn ghost danger">Önbelleği temizle</button>
+        <button id="clearCorrections" class="btn ghost danger">Elle düzeltmeleri sil</button>
       </div>
+      <p id="correctionNote" class="note" role="status"></p>
     </main>
   </body>
 </html>

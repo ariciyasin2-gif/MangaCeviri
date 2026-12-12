@@ -3,6 +3,13 @@
 // Çekirdek DOM'dan bağımsızdır (Node testleri aynı kodu çalıştırır); tarayıcı bağlantısı en alttadır.
 // blankRange/bandPad/bandGap: boş (tek renkli) satır bantları algılamaya gönderilmez (webtoon kare araları).
 export const PADDLE_DEFAULTS = { detMaxWidth: 640, tile: 1536, overlap: 160, thresh: 0.3, boxThresh: 0.5, unclip: 1.5, minSize: 3, recH: 48, recMaxW: 1600, batch: 8, batchSlack: 1.15, blankRange: 40, bandPad: 32, bandGap: 96 };
+/** Cihaza göre güvenli RGBA/ara tensör bütçesi; deviceMemory GB cinsindendir. */
+export function maxPixelsForDevice(deviceMemory = globalThis.navigator?.deviceMemory) {
+  if (!Number.isFinite(deviceMemory) || deviceMemory <= 2) return 16_000_000;
+  if (deviceMemory <= 4) return 32_000_000;
+  if (deviceMemory <= 8) return 64_000_000;
+  return 96_000_000;
+}
 export const PADDLE_MODELS = { det: 'models/PaddlePaddle/PP-OCRv6_tiny_det_onnx/inference.onnx', rec: 'models/PaddlePaddle/en_PP-OCRv5_mobile_rec_onnx/inference.onnx', recConfig: 'models/PaddlePaddle/en_PP-OCRv5_mobile_rec_onnx/inference.yml' };
 const MEAN = [0.485, 0.456, 0.406], STD = [0.229, 0.224, 0.225];
 const abortError = () => new DOMException('İptal edildi', 'AbortError');
@@ -49,6 +56,16 @@ function detTensor(rgba, w, h, y0, vh) {
   for (let i = 0; i < w * vh; i++) { const p = (i + off) * 4;
     t[i] = (rgba[p + 2] / 255 - MEAN[0]) / STD[0]; t[n + i] = (rgba[p + 1] / 255 - MEAN[1]) / STD[1]; t[2 * n + i] = (rgba[p] / 255 - MEAN[2]) / STD[2]; }
   return t;
+}
+/** Dikey bir satırı 90° döndürerek güvenli bir yatay OCR kırpıntısı üretir. */
+function rotatedCrop(img, box, makeCanvas, degrees) {
+  const angle = degrees * Math.PI / 180, cW = Math.max(1, Math.ceil(Math.abs(box.w * Math.cos(angle)) + Math.abs(box.h * Math.sin(angle)))), cH = Math.max(1, Math.ceil(Math.abs(box.w * Math.sin(angle)) + Math.abs(box.h * Math.cos(angle))));
+  const c = makeCanvas(cW, cH), ctx = c.getContext('2d');
+  if (!ctx?.translate || !ctx?.rotate) return null;
+  ctx.clearRect(0, 0, c.width, c.height);
+  ctx.translate(c.width / 2, c.height / 2); ctx.rotate(angle);
+  ctx.drawImage(img, box.x, box.y, box.w, box.h, -box.w / 2, -box.h / 2, box.w, box.h);
+  return {data: ctx.getImageData(0, 0, c.width, c.height).data, width: c.width, height: c.height};
 }
 /** DB son işleme: eşik → 8-komşu bağlı bileşenler → eksen hizalı kutu → ortalama olasılık → unclip genişletmesi. */
 export function dbBoxes(prob, w, h, o = PADDLE_DEFAULTS) {
@@ -174,7 +191,30 @@ export async function recognizeImage(img, width, height, deps, opts = {}, signal
     });
     const out = await rec.run({ [rec.inputNames[0]]: new ort.Tensor('float32', t, [group.length, 3, H, W]) }); stats.recRuns++;
     const r = out[rec.outputNames[0]], [, T, C] = r.dims;
-    group.forEach((g, k) => { const d = ctcDecode(r.data.subarray(k * T * C, (k + 1) * T * C), T, C, dict); if (d.text) lines.push({ ...d, box: g.box }); });
+    for (let k = 0; k < group.length; k++) {
+      const g = group[k]; let d = ctcDecode(r.data.subarray(k * T * C, (k + 1) * T * C), T, C, dict);
+      // Dikey kutular ve belirsiz kısa replikler için tek kontrollü yön denemesi; yatay satırlara ek maliyet getirmez.
+      const retryAngles = d.confidence < 78 && g.box.h > g.box.w * 1.25 ? [90, -90]
+        : d.confidence < 68 && g.box.w > g.box.h * 1.5 ? [12, -12] : [];
+      if (retryAngles.length) {
+        try {
+          for (const angle of retryAngles) {
+            const crop = rotatedCrop(img, g.box, makeCanvas, angle);
+            if (!crop) break;
+            const rw = Math.max(8, Math.min(o.recMaxW, Math.ceil(H * crop.width / crop.height))), n2 = rw * H, input = new Float32Array(3 * n2);
+            for (let y = 0; y < H; y++) for (let x = 0; x < rw; x++) {
+              const sx = Math.min(crop.width - 1, Math.floor(x * crop.width / rw)), sy = Math.min(crop.height - 1, Math.floor(y * crop.height / H));
+              const p = (sy * crop.width + sx) * 4, q = y * rw + x;
+              input[q] = crop.data[p + 2] / 127.5 - 1; input[n2 + q] = crop.data[p + 1] / 127.5 - 1; input[2 * n2 + q] = crop.data[p] / 127.5 - 1;
+            }
+            const retry = await rec.run({[rec.inputNames[0]]: new ort.Tensor('float32', input, [1, 3, H, rw])}); stats.recRuns++;
+            const rr = retry[rec.outputNames[0]], [, rT, rC] = rr.dims, candidate = ctcDecode(rr.data, rT, rC, dict);
+            if (candidate.confidence > d.confidence) d = candidate;
+          }
+        } catch { /* canvases that cannot rotate keep the original OCR result */ }
+      }
+      if (d.text) lines.push({ ...d, box: g.box });
+    }
     await step();
   }
   stats.recMs = performance.now() - t0 - stats.detMs;
@@ -182,7 +222,16 @@ export async function recognizeImage(img, width, height, deps, opts = {}, signal
 }
 
 // --- Tarayıcı (offscreen belge) bağlantısı ---
-let enginePromise, warmupPromise, lastRun = Promise.resolve();
+let enginePromise, warmupPromise, lastRun = Promise.resolve(), idleReleaseTimer;
+/** Bekleme süresince OCR çalışmazsa motor oturumlarını serbest bırakır. Offscreen tarafı bu API'yi çağırabilir. */
+export function schedulePaddleIdleRelease(delayMs = 60_000) {
+  clearTimeout(idleReleaseTimer);
+  idleReleaseTimer = setTimeout(() => {
+    idleReleaseTimer = undefined;
+    void lastRun.then(() => cancelPaddle());
+  }, Math.max(0, delayMs));
+}
+function keepPaddleWarm() { clearTimeout(idleReleaseTimer); idleReleaseTimer = undefined; }
 /** İptal edilince hemen reddeder; alttaki iş bir sonraki adım sınırında kendisi durur. */
 export function interrupted(p, signal) { return new Promise((resolve, reject) => { const abort = () => reject(abortError()); if (signal.aborted) return abort(); signal.addEventListener('abort', abort, { once: true }); Promise.resolve(p).then(resolve, reject).finally(() => signal.removeEventListener('abort', abort)); }); }
 function loadEngine(onState) {
@@ -200,6 +249,7 @@ function loadEngine(onState) {
 }
 /** Modelleri yükler ve küçük bir boş çalıştırmayla WASM çekirdeklerini/belleği hazırlar (ilk gerçek görsel daha hızlı başlar). */
 export async function warmupPaddle(onState) {
+  keepPaddleWarm();
   if (warmupPromise) return warmupPromise;
   const run = lastRun.then(async () => {
     const { ort, det, rec } = await loadEngine(onState);
@@ -210,6 +260,7 @@ export async function warmupPaddle(onState) {
   warmupPromise = run;
   try {
     await run;
+    schedulePaddleIdleRelease();
   } catch (error) {
     if (warmupPromise === run) warmupPromise = undefined;
     throw error;
@@ -217,12 +268,14 @@ export async function warmupPaddle(onState) {
 }
 /** Zaman aşımı: oturumlar bir sonraki istekte yeniden oluşturulur; eskiler, süren çalıştırma bitince serbest bırakılır. */
 export function cancelPaddle() {
+  clearTimeout(idleReleaseTimer); idleReleaseTimer = undefined;
   warmupPromise = undefined;
   const old = enginePromise, running = lastRun; enginePromise = undefined;
   old?.then(d => running.finally(() => { d.det.release?.(); d.rec.release?.(); })).catch(() => {});
 }
 const PREVIOUS_RUN_WAIT = 10000;
 export async function recognizePaddle(data, signal, onState) {
+  keepPaddleWarm();
   const start = performance.now(), previous = lastRun;
   const work = (async () => {
     // Aynı oturumda iki çalıştırma üst üste binmez; önceki iş takılı kaldıysa motor yenilenir.
@@ -238,13 +291,14 @@ export async function recognizePaddle(data, signal, onState) {
     if (signal.aborted) throw abortError();
     const img = await createImageBitmap(await (await fetch(data)).blob());
     try {
-      if (img.width > 8192 || img.width * img.height > 180000000) throw Error('Görsel güvenli bellek sınırını aşıyor');
+      if (img.width > 8192 || img.width * img.height > maxPixelsForDevice()) throw Error('Görsel güvenli bellek sınırını aşıyor');
       if (signal.aborted) throw abortError();
       onState('OCR: PP-OCR metin okuyor');
       return await recognizeImage(img, img.width, img.height, deps, {}, signal);
     } finally { img.close(); }
   })();
   lastRun = work.then(() => {}, () => {});
+  void lastRun.then(() => schedulePaddleIdleRelease());
   const r = await interrupted(work, signal);
   return { ...r, ms: performance.now() - start };
 }

@@ -37,13 +37,39 @@ export class OpusTranslator {
   async translate(raw, _options, _expected, signal) {
     const request = C.normalizeRequest(raw), model = await this.load(), dictionary = C.protectedGlossary(request), started = performance.now();
     // OPUS often drops the second sentence of a balloon ("Are you okay? You look pale."), so translate one sentence at a time.
-    const balloons = request.balloons.map(({ text }) => C.splitSentences(text).map(sentence => this.segments(sentence, dictionary)));
-    const done = await this.translateAll(model, [...new Set(balloons.flat(2).filter(s => s.source).map(s => s.source))], signal);
-    const out = balloons.map(sentences => sentences.map(parts => this.assemble(parts, done)).join(' ').replace(/\s+/g, ' ').trim());
+    // Önce cümleyi bütün olarak çevir. Terim atlanmışsa yalnızca o cümle için
+    // sözcükleri ayıran eski yolu kullan. Doğrudan eşleşen sözlüğü modele yollama.
+    const sentences = request.balloons.map(b=>C.splitSentences(b.text));
+    const plans = new Map();
+    for(const text of sentences.flat()){
+      const parts=this.segments(text,dictionary);
+      const exact=parts.every(p=>!p.source);
+      plans.set(text,{parts,exact,entries:C.terms(text,dictionary)});
+    }
+    const done=await this.translateAll(model,[...plans].filter(([,p])=>!p.exact).map(([text])=>text),signal);
+    const retry=new Set();
+    for(const [text,plan] of plans){
+      if(plan.exact)continue;
+      let translated=done.get(text);
+      for(const [source,target] of plan.entries.sort(([a],[b])=>b.length-a.length)){
+        if(!translated.toLocaleLowerCase('tr').includes(target.toLocaleLowerCase('tr')))
+          translated=translated.replace(C.termRegex([source]),()=>target);
+      }
+      if(plan.entries.every(([,term])=>translated.toLocaleLowerCase('tr').includes(term.toLocaleLowerCase('tr'))))
+        plan.translation=translated;
+      else for(const p of plan.parts)if(p.source)retry.add(p.source);
+    }
+    const fragments=retry.size ? await this.translateAll(model,[...retry],signal) : new Map();
+    const out=sentences.map(list=>list.map(text=>{
+      const plan=plans.get(text);
+      return plan.translation??this.assemble(plan.parts,fragments);
+    }).join(' ').replace(/\s+/g,' ').trim());
     return { translations: C.settle(out, request), engine: C.OPUS, warnings: [], metrics: { elapsedMs: performance.now() - started } };
   }
   /** Cümleyi çevrilecek parçalara ({source}) ve aynen kalacak sözlük terimi/noktalamaya ({literal}) ayırır. */
   segments(text, dictionary) {
+    const whole=Object.entries(dictionary).find(([source])=>source.trim().toLocaleLowerCase('en')===text.trim().toLocaleLowerCase('en'));
+    if(whole)return [{literal:whole[1]}];
     const entries = C.terms(text, dictionary).sort(([a], [b]) => b.length - a.length);
     if (!entries.length) return [{ source: text }];
     const parts = [], add = s => { if (s) parts.push(/[A-Za-z]/.test(s) ? { source: s.trim() } : { literal: s }); };
@@ -76,7 +102,8 @@ export class OpusTranslator {
     }
     return done;
   }
-  async dispose() { if (this.model) await (await this.model).dispose(); this.model = null; }
+  async clearCache() { this.memo.clear(); if (this.model) { const model=await this.model; await model.dispose(); } this.model=null; }
+  async dispose() { await this.clearCache(); }
 }
 
 export class OllamaTranslator {
@@ -89,6 +116,7 @@ export class OllamaTranslator {
 export class TranslatorRouter {
   constructor(progress, rpc) { this.providers = { opus: new OpusTranslator(progress), ollama: new OllamaTranslator(rpc) }; this.active = null; }
   async activate(mode) { if (this.active && this.active !== mode) await this.providers[this.active].dispose(); this.active = mode; }
+  async clearCache() { await this.providers.opus.clearCache(); }
   async describe(raw) {
     const options = C.options(raw);
     try {
