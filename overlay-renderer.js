@@ -330,6 +330,15 @@
       Object.assign(this.host.style, { position: "absolute", top: "0", left: "0", width: "0", height: "0", zIndex: "2147483000", pointerEvents: "none" });
       document.documentElement.appendChild(this.host);
       this.ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => this.schedule()) : void 0;
+      // Kaydırmada yalnızca ekrandaki ve ekrana yakın katmanlar ölçülür; uzun bölümde her görsel için düzen hesabı yapılmaz.
+      this.visible = new Set();
+      this.io = typeof IntersectionObserver !== "undefined" ? new IntersectionObserver((entries) => {
+        for (const e of entries) {
+          if (e.isIntersecting) this.visible.add(e.target);
+          else this.visible.delete(e.target);
+        }
+        this.schedule();
+      }, { rootMargin: "300px 0px" }) : void 0;
       window.addEventListener("resize", this.onWindow, { passive: true });
       window.addEventListener("scroll", this.onWindow, { passive: true });
       window.visualViewport?.addEventListener("resize", this.onWindow);
@@ -445,6 +454,7 @@
       const layer = { img, el, bubbles, spans, lastW: -1, lastH: -1 };
       this.layers.set(img, layer);
       this.ro?.observe(img);
+      this.io?.observe(img);
       this.position(layer);
     }
     /** Kutunun içinde düzenleme: Enter kaydeder, Esc vazgeçer, Shift+Enter yeni satır. Tuşlar siteye (sayfa kısayolları) gitmez. */
@@ -485,6 +495,8 @@
       l.el.remove();
       this.layers.delete(img);
       this.ro?.unobserve(img);
+      this.io?.unobserve(img);
+      this.visible.delete(img);
     }
     clear() {
       for (const img of [...this.layers.keys()]) this.remove(img);
@@ -493,6 +505,7 @@
       this.clear();
       cancelAnimationFrame(this.raf);
       this.ro?.disconnect();
+      this.io?.disconnect();
       window.removeEventListener("resize", this.onWindow);
       window.removeEventListener("scroll", this.onWindow);
       window.visualViewport?.removeEventListener("resize", this.onWindow);
@@ -504,19 +517,21 @@
         this.raf = 0;
         if (this.showOriginal) return;
         const vh = window.innerHeight;
-        for (const [img, l] of [...this.layers]) {
+        const candidates = this.io ? [...this.visible] : [...this.layers.keys()];
+        for (const img of candidates) {
+          const l = this.layers.get(img);
+          if (!l) continue;
           if (!img.isConnected) {
             this.remove(img);
             continue;
           }
           const r = img.getBoundingClientRect();
           if (r.bottom <= 0 || r.top >= vh) continue;
-          this.position(l);
+          this.position(l, r);
         }
       });
     }
-    position(l) {
-      const r = l.img.getBoundingClientRect();
+    position(l, r = l.img.getBoundingClientRect()) {
       let W=r.width,H=r.height;let ox=0,oy=0;const cs=getComputedStyle(l.img);const nw=l.img.naturalWidth,nh=l.img.naturalHeight;
       if(['contain','cover','scale-down','none'].includes(cs.objectFit)){let scale=cs.objectFit==='cover'?Math.max(W/nw,H/nh):Math.min(W/nw,H/nh);if(cs.objectFit==='none')scale=1;if(cs.objectFit==='scale-down')scale=Math.min(1,scale);W=nw*scale;H=nh*scale;const pos=cs.objectPosition.split(' ');const frac=v=>v?.endsWith('%')?parseFloat(v)/100:0.5;ox=(r.width-W)*frac(pos[0]);oy=(r.height-H)*frac(pos[1]);}
 

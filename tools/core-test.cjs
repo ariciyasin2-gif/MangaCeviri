@@ -32,6 +32,25 @@ await test('Ön çeviri ve ana motor görüntüyü bir kez indirir ve okur', asy
   assert.ok(!JSON.stringify(prepared.get(img)).includes('base64'));
   await cache.close();
 });
+await test('Önbellekte sonucu olan başka köken görseli yeniden indirilmez', async () => {
+  let downloads = 0, reads = 0;
+  ctx.fetch = async () => { throw Error('CDN'); };
+  ctx.chrome = {runtime: {sendMessage: async () => { downloads++; return {ok: true, result: 'data:image/png;base64,BBBB'}; }}};
+  const cache = new Cache('alias-' + Date.now());
+  const ocr = {version: 'test', recognize: async () => { reads++; return {width: 800, height: 800, lines: [
+    {text:'HELLO THERE!', confidence:90, box:{x:22,y:30,w:210,h:35}}]}; }};
+  const engine = {id:'opus', model:'opus', version:'v1'};
+  const translator = {describe: async () => ({engine, warnings: []}), translate: async () => ({engine, translations:['Merhaba!']})};
+  const run = img => new Pipeline({cache, ocr, translator, settings:{translationMode:'opus', glossary:{}}}).process(img, new AbortController().signal);
+  const img = {src: 'https://cdn.example.test/ch1/001.webp', naturalWidth: 800, naturalHeight: 800};
+  assert.equal((await run(img))[0].tr, 'Merhaba!');
+  assert.equal((await run({...img}))[0].tr, 'Merhaba!');
+  assert.equal(downloads, 1, 'Önbellek isabetinde görsel yeniden indirildi.');
+  assert.equal(reads, 1);
+  await run({...img, naturalWidth: 801});
+  assert.equal(downloads, 2, 'Boyutu farklı görsel aynı kayıt sayıldı.');
+  await cache.close();
+});
 await test('OCR ve çeviri önbelleği dönüşümlü yazıldığında ikisi de budanır', async () => {
   const limits = {maxEntries: 4, maxBytes: 8192};
   const cache = new Cache('prune-' + Date.now(), indexedDB, {ocr: limits, tr: limits});

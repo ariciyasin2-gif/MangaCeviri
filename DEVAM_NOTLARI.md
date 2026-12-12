@@ -22,19 +22,22 @@
 - Çeviri önbelleği her 50 kayıtta bütün kayıtları belleğe yüklemek yerine toplam boyutu izler ve gerektiğinde en eski kayıtları siler.
 - PaddleOCR bir dakika kullanılmazsa bellekten çıkarılır. En büyük görsel boyutu cihaz belleğine göre sınırlanır.
 - **Önbelleği temizle** OPUS-MT ve TranslateGemma'nın bellek içi önbelleklerini de boşaltır. Ollama model bilgisi 15 saniye saklanır ve her istekte yeniden sorgulanmaz.
+- Başka bir alan adından gelen görselin OCR sonucu önbellekteyse görsel yeniden indirilmez. İlk okumada görselin adresi ve boyutu içerik anahtarıyla eşlenir.
+- Kaydırma sırasında yalnızca ekrandaki ve ekrana yakın çeviri kutularının konumu ölçülür. Uzun bölümlerde her görsel için düzen hesabı yapılmaz.
 
 ## Çeviri ve görünüm
 
 - Hibrit mod önceki üç İngilizce repliği bağlam olarak kullanır. İki replik birlikte incelenirken de önceki konuşma kullanılır.
+- OPUS-MT'nin aynı cümleyi iki üç kez yazması ("Dış tanrılar. Dış tanrılar.") ve kaynakta olmayan kısa replik eklemesi ("... - Evet.") temizlenir. Önbellekteki eski OPUS çevirileri bu nedenle bir kez yenilenir.
 - Bağlamla çelişen deyim kısayolları atlanır. Kaynakta olmayan "dün", "yarın" veya "sonra" gibi eklemeler içeren öneriler reddedilir.
 - Düşük güvenli dikey ve hafif eğik satırlar için OCR bir kez döndürülerek yeniden denenir.
 - Arka plan kenarlarda güvenilir iki ton gösteriyorsa çeviri kutusu düz renk yerine ince bir geçişle kapatılır.
 
 ## Testler ve bilinen sınırlar
 
-`npm test` 68 testi, `npm run test:ui` menüyü, `npm run test:toggle` iki sekmeli Claude ve önbellek senaryolarını sahte Claude yanıtlarıyla sınar. `npm run test:browser` gerçek PaddleOCR ve OPUS-MT ile çalışır. Gerçek Claude isteği gönderilmedi.
+`npm test` 70 testi, `npm run test:ui` menüyü, `npm run test:toggle` iki sekmeli Claude ve önbellek senaryolarını sahte Claude yanıtlarıyla sınar. `npm run test:browser` gerçek PaddleOCR ve OPUS-MT ile çalışır. Gerçek Claude isteği gönderilmedi.
 
-İki gerçek manga görseliyle yapılan beş turluk okuma ölçümünde (`npm run test:reading`) her turda 25 grubun 17'si çevrildi. 8 grupta OPUS-MT çıktısı doğrulamadan geçemedi. Bu çeviri kalitesi sorunu sonraki sürümde ele alınacak. Canlı manga sitesinde uzun süreli okuma testi yapılmadı.
+İki gerçek manga görseliyle yapılan okuma ölçümünde (`npm run test:reading`) 25 grubun 17'si çevrilir. Çevrilmeyen 8 grup, çeviri grubu imzaları ve site adresleridir (ör. "QC", "Kaiser", "Asurascans.com"). Doğrulamadan geçmedikleri için özgün hâlleriyle kalırlar. Bazı adres satırları hâlâ çevrilmeye çalışılıyor. Canlı manga sitesinde uzun süreli okuma testi yapılmadı.
 
 ---
 

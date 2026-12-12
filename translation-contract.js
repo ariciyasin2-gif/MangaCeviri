@@ -1,7 +1,7 @@
 (function (root) {
   "use strict";
   const PROMPT_VERSION = "manga-tr-6";
-  const OPUS = Object.freeze({ id: "opus", model: "onnx-community/opus-mt-tc-big-en-tr", version: "ce128ea8-q8-vocabfix1-sentences4" });
+  const OPUS = Object.freeze({ id: "opus", model: "onnx-community/opus-mt-tc-big-en-tr", version: "ce128ea8-q8-vocabfix1-sentences5" });
   // Chrome's built-in on-device Translator API. The provider appends the browser major version, since the model ships with Chrome.
   // The offscreen engine (translation-worker) never receives this mode; content.js maps it to OPUS when the API is unusable.
   const CHROME = Object.freeze({ id: "chrome", model: "chrome-builtin-translator/en-tr", version: "chrome-translator-v1" });
@@ -139,6 +139,31 @@
       if (found) throw Error("Çeviri doğrulanamadı: " + found.message);
       return text.trim();
     });
+  }
+  // OPUS bazen tek cümleyi iki üç kez yazar ("Dış tanrılar. Dış tanrılar.") veya kaynakta olmayan
+  // kısa bir replik ekler ("... düşündüm. - Evet."). Kelimeler Türkçe ekler nedeniyle ilk 5 harfle karşılaştırılır.
+  function stems(text) {
+    return new Set(text.toLocaleLowerCase("tr").replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter(Boolean).map(w => w.slice(0, 5)));
+  }
+  function similar(a, b) {
+    const x = stems(a), y = stems(b);
+    if (!x.size || !y.size) return false;
+    let shared = 0;
+    for (const w of x) if (y.has(w)) shared++;
+    return shared / (x.size + y.size - shared) >= 0.5 || (shared === Math.min(x.size, y.size) && shared >= 2);
+  }
+  function trimRepeats(source, text) {
+    if (typeof text !== "string") return text;
+    const sourceDash = /\s-|-\s|[–—]/.test(source);
+    const parts = [];
+    for (const piece of text.trim().split(/(?<=[.!?…])\s+|\s+(?=-\s)/)) {
+      const dashed = /^-\s/.test(piece), clean = piece.replace(/^(?:-\s*)+/, "").trim();
+      if (!clean) continue;
+      if (parts.some(p => similar(p, clean))) continue;
+      if (dashed && !sourceDash && parts.length && clean.split(/\s+/).length <= 3) continue;
+      parts.push(dashed && sourceDash ? "- " + clean : clean);
+    }
+    return parts.join(" ").replace(/\s+/g, " ").trim() || text.trim();
   }
   // Manga/webtoon metninde sık geçen, küçük harfe çevrilmemesi gereken kısaltmalar (gerçek kelimelerle çakışanlar bilerek yok: IT, US, ER).
   const ACRONYMS = ["VP", "CEO", "CFO", "COO", "CTO", "HR", "PR", "TV", "ID", "ICU", "FBI", "CIA", "NYPD", "USA", "UK", "EU", "UN", "VIP", "DNA", "NPC", "HP", "MP", "EXP", "PVP", "RPG", "CCTV", "SNS", "MVP", "DM", "CPR", "GPS", "IQ", "ASAP", "MC", "PD", "PE", "DJ", "ATM", "SUV"];
@@ -278,7 +303,7 @@
     const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
     return "context:" + Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
   }
-  const api = { DEFAULT_SETTINGS, normalizeOverlayFont, sanitizeSettings, memoryOptions, dialogue, storageIdentity, PROMPT_VERSION, GEMMA_MODEL, gemmaPrompt, OPUS, CHROME, wasmThreads, MODES, glossary, options, normalizeRequest, protectedGlossary, terms, termRegex, issue, settle, validate, cacheIdentity, prepareSource, splitSentences, continues, canJoinBalloons, joinSources, splitTranslation, continuationGroups };
+  const api = { DEFAULT_SETTINGS, normalizeOverlayFont, sanitizeSettings, memoryOptions, dialogue, storageIdentity, PROMPT_VERSION, GEMMA_MODEL, gemmaPrompt, OPUS, CHROME, wasmThreads, MODES, glossary, options, normalizeRequest, protectedGlossary, terms, termRegex, issue, settle, validate, cacheIdentity, prepareSource, splitSentences, trimRepeats, continues, canJoinBalloons, joinSources, splitTranslation, continuationGroups };
   root.MangaFlowTranslation = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(globalThis);

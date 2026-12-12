@@ -626,10 +626,17 @@
     }
     async readImage(img, signal, timing, source, read, picture) {
       const {ocr, cache, settings} = this.deps;
-      const key = source?.key || await digestOf(new TextEncoder().encode(await read()));
-      abortIfNeeded(signal);
       const ocrCacheVersion = ocr.version + '-appearance3';
-      let bubbles = await cache.get("ocr", key, ocrCacheVersion);
+      // Başka kökenden gelen görselin pikselleri okunamaz. İçerik anahtarı ilk okumada adres ve boyutla eşlenir;
+      // sonraki açılışlarda önbellekte sonucu olan görsel yeniden indirilmez.
+      const alias = !source && img?.naturalWidth ? 'url:' + imageKey(img.currentSrc || img.src, img.naturalWidth, img.naturalHeight) : null;
+      const known = alias ? await cache.get("ocr", alias, ocrCacheVersion).catch(() => undefined) : undefined;
+      abortIfNeeded(signal);
+      let bubbles = typeof known === 'string' ? await cache.get("ocr", known, ocrCacheVersion) : undefined;
+      const key = bubbles ? known : source?.key || await digestOf(new TextEncoder().encode(await read()));
+      abortIfNeeded(signal);
+      bubbles ??= await cache.get("ocr", key, ocrCacheVersion);
+      if (alias && known !== key) await cache.put("ocr", alias, key, ocrCacheVersion).catch(() => {});
       timing.ocrCacheHit = !!bubbles;
       const ocrStart = performance.now();
       if (!bubbles) {

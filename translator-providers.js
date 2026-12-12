@@ -95,7 +95,7 @@ export class OpusTranslator {
       const group = pending.slice(i, i + BATCH);
       const result = await model(group, { max_new_tokens: Math.min(192, 24 + Math.ceil(group.at(-1).length / 2)), num_beams: 1 });
       group.forEach((s, k) => {
-        const text = (Array.isArray(result[k]) ? result[k][0] : result[k]).translation_text;
+        const text = C.trimRepeats(s, (Array.isArray(result[k]) ? result[k][0] : result[k]).translation_text);
         done.set(s, text); this.memo.set(s, text);
         if (this.memo.size > MEMO_LIMIT) this.memo.delete(this.memo.keys().next().value);
       });
