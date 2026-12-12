@@ -695,8 +695,10 @@
           return new Map();
         }) || new Map();
         abortIfNeeded(signal);
-        const saved = b => edits.has(b.id) ? {...b, tr:edits.get(b.id), issue:null, edited:true} : b;
-        const groups = Contract.continuationGroups(bubbles).filter(g=>g.some(i=>!edits.has(bubbles[i].id)));
+        // İmza ve site adresi balonları çevrilmez, özgün hâliyle kalır; ücretli isteğe de girmez.
+        const credits = new Set(bubbles.filter(b=>!edits.has(b.id) && Contract.isCredit(b.text)).map(b=>b.id));
+        const saved = b => edits.has(b.id) ? {...b, tr:edits.get(b.id), issue:null, edited:true} : credits.has(b.id) ? {...b, tr:null, issue:null, credit:true} : b;
+        const groups = Contract.continuationGroups(bubbles).map(g=>g.filter(i=>!credits.has(bubbles[i].id))).filter(g=>g.some(i=>!edits.has(bubbles[i].id)));
         if (!groups.length) {
           this.deps.onTiming?.({...timing,totalMs:performance.now()-timing.started});
           return bubbles.map(saved);
@@ -834,7 +836,7 @@
       const placed=(b,rect)=>({text:b.text,box:{x:rect.left+b.box.x*rect.width,y:rect.top+b.box.y*rect.height,w:b.box.w*rect.width,h:b.box.h*rect.height}});
       if(p.box.y+p.box.h<0.6||c.box.y>0.4||!Contract.canJoinBalloons(placed(p,r),placed(c,q)))return;
       const parts=[...ga.map(i=>A[i]),...gb.map(i=>B[i])],texts=parts.map(b=>b.text),epoch=memory.epoch;
-      if (parts.some(b=>b.edited)) return;
+      if (parts.some(b=>b.edited||b.credit)) return;
       const previous=usingMemory()?memory.collect(ordered(),prevImg,settings.memoryDepth):[];
       const sig=generation+':'+hash53(JSON.stringify([texts,previous]));
       let tr=stitchCache.get(sig);
@@ -864,7 +866,7 @@
     function resetPreview(){previewQueue.cancelAll({includeRunning:true});previewTranslator?.local?.destroy();previewTranslator=previewPipeline=null;previews=new WeakMap();
       if(isGemma()&&settings.quickPreview&&globalThis.MangaFlowChrome){previewTranslator=new PreviewTranslator(settings);previewPipeline=new Pipeline({ocr,translator:previewTranslator,cache,corrections,prepared,rtl:settings.readingDirection==='rtl',settings});}}
     /** TranslateGemma'dan henüz gelmeyen (veya kullanılamayan) balonlarda ön çeviri kalır. */
-    function withPreview(img,list){const byId=new Map((previews.get(img)||[]).map(b=>[b.id,b]));return list.map(b=>{const p=b.tr==null?byId.get(b.id):null;return p?.tr?{...b,tr:p.tr,issue:p.issue}:b;});}
+    function withPreview(img,list){const byId=new Map((previews.get(img)||[]).map(b=>[b.id,b]));return list.map(b=>{const p=b.tr==null&&!b.credit?byId.get(b.id):null;return p?.tr?{...b,tr:p.tr,issue:p.issue}:b;});}
     let engineState='Motorlar ilk görselde yüklenir';
     // Motor durumu yalnızca pencere açıkken (getStatus) sorulur; boştaki sekmeler motoru uyandırmaz.
     function pollEngineState(){if(!warmed)return;chrome.runtime.sendMessage({type:'engine',op:'state'}).then(r=>{engineState=r?.result||r?.error||'Motor yanıt vermiyor';}).catch(e=>engineState=e.message);}
@@ -1015,7 +1017,7 @@
             if (completedElements.has(element)) continue;
             const shown = withPreview(element, result);
             overlay.render(element, shown);
-            if (result.some(b=>!b.tr?.trim())) {
+            if (result.some(b=>!b.credit && !b.tr?.trim())) {
               // Ücretli mod dahil, kullanıcı istemeden kısmi sonuçları yeniden gönderme.
               partialElements.add(element);
               permanentKeys.add(key);

@@ -36,12 +36,13 @@ async function run(){
     const samples=[],start=Date.now();
     const rounds=Math.min(30,Math.max(1,Number(process.env.MF_ROUNDS)||5));
     for(let i=0;i<rounds;i++){
-      let lines=0,groups=0,translations=0,missing=0;
+      let lines=0,groups=0,translations=0,missing=0,credits=0;
       for(const file of files){
         const data='data:image/'+(file.endsWith('.png')?'png':'webp')+';base64,'+(await fs.readFile(file)).toString('base64');
         const ocr=await invoke('ocr',{data});
-        const rows=scope.extract(ocr.lines);
-        lines+=ocr.lines.length;groups+=rows.length;
+        // Eklenti gibi: imza ve site adresi satırları çevirmene gönderilmez.
+        const found=scope.extract(ocr.lines),rows=found.filter(b=>!scope.MangaFlowTranslation.isCredit(b.text));credits+=found.length-rows.length;
+        lines+=ocr.lines.length;groups+=found.length;
         for(let j=0;j<rows.length;j+=6){
           const balloons=rows.slice(j,j+6).map((b,k)=>({id:String(k),text:scope.MangaFlowTranslation.prepareSource(b.text)}));
           const tr=await invoke('translate',{request:{balloons,glossary:{}},options:{translationMode:'opus'}});
@@ -50,7 +51,7 @@ async function run(){
           missing+=tr.translations.filter(x=>!x).length;
         }
       }
-      const sample={round:i+1,elapsedSec:Math.round((Date.now()-start)/1000),lines,groups,translations,missing,workingSetMiB:await memory()};
+      const sample={round:i+1,elapsedSec:Math.round((Date.now()-start)/1000),lines,groups,translations,missing,credits,workingSetMiB:await memory()};
       console.log(JSON.stringify(sample));
       samples.push(sample);
       assert.ok(translations>0,'Örnekte çevrilebilen balon bulunmadı.');

@@ -29,15 +29,16 @@
 
 - Hibrit mod önceki üç İngilizce repliği bağlam olarak kullanır. İki replik birlikte incelenirken de önceki konuşma kullanılır.
 - OPUS-MT'nin aynı cümleyi iki üç kez yazması ("Dış tanrılar. Dış tanrılar.") ve kaynakta olmayan kısa replik eklemesi ("... - Evet.") temizlenir. Önbellekteki eski OPUS çevirileri bu nedenle bir kez yenilenir.
+- Çeviri grubu imzaları ("PR leafsky", "TL: Kaiser", "Translated by ...") ve site adresleri ("Asura.gg/discord Asurascans.com") çevirmene gönderilmez, özgün hâlleriyle kalır. Claude modunda bunlar için ücret ödenmez ve bu satırlar sayfayı "bazı balonlar çevrilemedi" diye işaretlemez. "Raw meat" veya "Cleaning up" gibi konuşmalar imza sayılmaz.
 - Bağlamla çelişen deyim kısayolları atlanır. Kaynakta olmayan "dün", "yarın" veya "sonra" gibi eklemeler içeren öneriler reddedilir.
 - Düşük güvenli dikey ve hafif eğik satırlar için OCR bir kez döndürülerek yeniden denenir.
 - Arka plan kenarlarda güvenilir iki ton gösteriyorsa çeviri kutusu düz renk yerine ince bir geçişle kapatılır.
 
 ## Testler ve bilinen sınırlar
 
-`npm test` 70 testi, `npm run test:ui` menüyü, `npm run test:toggle` iki sekmeli Claude ve önbellek senaryolarını sahte Claude yanıtlarıyla sınar. `npm run test:browser` gerçek PaddleOCR ve OPUS-MT ile çalışır. Gerçek Claude isteği gönderilmedi.
+`npm test` 72 testi, `npm run test:ui` menüyü, `npm run test:toggle` iki sekmeli Claude ve önbellek senaryolarını sahte Claude yanıtlarıyla sınar. `npm run test:browser` gerçek PaddleOCR ve OPUS-MT ile çalışır. Gerçek Claude isteği gönderilmedi.
 
-İki gerçek manga görseliyle yapılan okuma ölçümünde (`npm run test:reading`) 25 grubun 17'si çevrilir. Çevrilmeyen 8 grup, çeviri grubu imzaları ve site adresleridir (ör. "QC", "Kaiser", "Asurascans.com"). Doğrulamadan geçmedikleri için özgün hâlleriyle kalırlar. Bazı adres satırları hâlâ çevrilmeye çalışılıyor. Canlı manga sitesinde uzun süreli okuma testi yapılmadı.
+İki gerçek manga görseliyle yapılan okuma ölçümünde (`npm run test:reading`) 25 grubun 6'sı imza veya site adresi olarak ayrılır ve çevirmene gitmez; 15'i çevrilir. Çevrilmeyen 4 grup tek kelimelik takma adlardır ("Oaks", "Rue", "Kaiser"). Bunlar tek başına bir karakter adından ayırt edilemediği için özgün hâlleriyle kalır. Canlı manga sitesinde uzun süreli okuma testi yapılmadı.
 
 ---
 

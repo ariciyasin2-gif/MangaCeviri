@@ -73,6 +73,14 @@ let sent;const engine={id:'opus',model:'test',version:'test'},cache=new Cache('p
 const pipeline=new Pipeline({ocr:{version:'test',recognize:async()=>({width:800,height:800,lines})},translator:{describe:async()=>({engine,warnings:[]}),translate:async request=>{sent=request;return {translations:['Tabii ki yaptım. Söz vermiştik, hatırladın mı?','Arkamda kal, Jinwoo!'],engine,warnings:[],metrics:{}};}},cache,settings:{glossary:{Jinwoo:'Jinwoo'}}});
 const result=await pipeline.process({src:'https://example.test/page.png',naturalWidth:800,naturalHeight:800},new AbortController().signal);
 assert.deepEqual([...sent.balloons.map(b=>b.text)],['Of course I did. We promised, remember?','Stay behind me, Jinwoo!']);assert.equal(result.length,2);assert.equal(result[0].text,'OF COURSE | DID. WE PROMISED, REMEMBER?');await cache.close();});
+await test('İmza ve site adresi balonu çevirmene gitmez, sayfayı eksik saydırmaz',async()=>{ctx.fetch=async()=>{throw Error('ağ yok');};ctx.chrome={runtime:{sendMessage:async()=>({ok:true,result:'data:image/png;base64,AAAA'})}};
+const lines=[{text:'WHERE ARE YOU GOING?',confidence:95,box:{x:100,y:100,w:220,h:30}},{text:'PR leafsky',confidence:95,box:{x:500,y:700,w:120,h:24}},{text:'Asura.gg/discord Asurascans.com',confidence:95,box:{x:100,y:760,w:300,h:24}}];
+const engine={id:'opus',model:'test',version:'test'},cache=new Cache('credits-'+Date.now()),sent=[];
+const pipeline=new Pipeline({ocr:{version:'test',recognize:async()=>({width:800,height:800,lines})},translator:{describe:async()=>({engine,warnings:[]}),translate:async r=>{sent.push(...r.balloons.map(b=>b.text));return {translations:r.balloons.map(()=>'Nereye gidiyorsun?'),engine,warnings:[],metrics:{}};}},cache,settings:{glossary:{}}});
+const result=await pipeline.process({src:'https://example.test/credits.png',naturalWidth:800,naturalHeight:800},new AbortController().signal);
+assert.deepEqual(sent,['Where are you going?']);assert.equal(result.length,3);
+assert.equal(JSON.stringify(result.filter(b=>b.credit).map(b=>[b.text,b.tr])),JSON.stringify([['PR leafsky',null],['Asura.gg/discord Asurascans.com',null]]));
+assert.equal(result.some(b=>!b.credit&&!b.tr?.trim()),false);await cache.close();});
 await test('Aşamalı çeviri: ilk 2 balon önce gösterilir, kısmi sonuç tam önbelleğe girmez',async()=>{ctx.fetch=async()=>{throw Error('ağ yok');};ctx.chrome={runtime:{sendMessage:async()=>({ok:true,result:'data:image/png;base64,AAAA'})}};
 const texts=['HELLO THERE.','WHO ARE YOU?','I AM A HUNTER.','GO AWAY NOW.','NEVER EVER.','FINE THEN.','GOOD BYE.'];
 const lines=texts.map((t,i)=>({text:t,confidence:95,box:{x:100,y:20+i*110,w:200,h:30}}));

@@ -165,6 +165,21 @@
     }
     return parts.join(" ").replace(/\s+/g, " ").trim() || text.trim();
   }
+  // Çeviri grubu imzaları ve site adresleri ("PR leafsky", "TL: Kaiser", "Asura.gg/discord Asurascans.com") konuşma değildir:
+  // çevirmene gönderilmez, özgün hâliyle kalır ve sayfayı "eksik" saydırmaz.
+  // Kısaltmalı görevden sonra tek ad gelir ("PR leafsky"); kelimeyle yazılan görev iki nokta veya "by" ister ("Raw meat", "Cleaning up" konuşmadır).
+  const CREDIT_ROLE = /^(?:TLC?|PR|QC|RD|TS|CL|RP)$|^(?:(?:TLC?|PR|QC|RD|TS|CL|RP)\s*[:\-–—]?|(?:Raws?|(?:Translat|Proofread|Typesett|Clean|Redraw|Edit|Scann)(?:ed|er|ing|ion)s?)\s*(?::|\s+by))\s*[\p{L}\p{N}_.'-]+$/iu;
+  const SITE = /(?:\b[\w-]{2,}\.(?:com|net|org|gg|io|co|me|to|tv|xyz|moe|site|info|club|fun|lol|online)\b(?:\/[\w./-]*)?|\b(?:discord|patreon|ko-fi)\b)/gi;
+  function isCredit(text) {
+    const t = String(text || "").replace(/[|¦]/g, " ").replace(/\s+/g, " ").trim();
+    if (!t || t.length > 80) return false;
+    if (CREDIT_ROLE.test(t)) return true;
+    const sites = t.match(SITE);
+    if (!sites) return false;
+    // Adresler çıkarılınca en fazla üç kısa kelime kalıyorsa ("Join us at") imzadır; uzun cümle konuşmadır.
+    const rest = t.replace(SITE, " ").match(/\p{L}{2,}/gu) || [];
+    return rest.length <= 3;
+  }
   // Manga/webtoon metninde sık geçen, küçük harfe çevrilmemesi gereken kısaltmalar (gerçek kelimelerle çakışanlar bilerek yok: IT, US, ER).
   const ACRONYMS = ["VP", "CEO", "CFO", "COO", "CTO", "HR", "PR", "TV", "ID", "ICU", "FBI", "CIA", "NYPD", "USA", "UK", "EU", "UN", "VIP", "DNA", "NPC", "HP", "MP", "EXP", "PVP", "RPG", "CCTV", "SNS", "MVP", "DM", "CPR", "GPS", "IQ", "ASAP", "MC", "PD", "PE", "DJ", "ATM", "SUV"];
   // "I" bu kelimelere OCR'da sıkça yapışır: "ALLI", "ANDI", "BUTI". Birleşik halleri İngilizce kelime değildir.
@@ -303,7 +318,7 @@
     const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
     return "context:" + Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
   }
-  const api = { DEFAULT_SETTINGS, normalizeOverlayFont, sanitizeSettings, memoryOptions, dialogue, storageIdentity, PROMPT_VERSION, GEMMA_MODEL, gemmaPrompt, OPUS, CHROME, wasmThreads, MODES, glossary, options, normalizeRequest, protectedGlossary, terms, termRegex, issue, settle, validate, cacheIdentity, prepareSource, splitSentences, trimRepeats, continues, canJoinBalloons, joinSources, splitTranslation, continuationGroups };
+  const api = { DEFAULT_SETTINGS, normalizeOverlayFont, sanitizeSettings, memoryOptions, dialogue, storageIdentity, PROMPT_VERSION, GEMMA_MODEL, gemmaPrompt, OPUS, CHROME, wasmThreads, MODES, glossary, options, normalizeRequest, protectedGlossary, terms, termRegex, issue, settle, validate, cacheIdentity, prepareSource, splitSentences, trimRepeats, isCredit, continues, canJoinBalloons, joinSources, splitTranslation, continuationGroups };
   root.MangaFlowTranslation = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(globalThis);
