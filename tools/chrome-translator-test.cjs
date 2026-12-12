@@ -55,7 +55,7 @@ await test('Önbellek kimliği Chrome ve OPUS kayıtlarını, farklı Chrome sü
   const store=new Map(),cache={async get(s,k,v){const r=store.get(s+'|'+k);return r&&r.v===v?r.value:undefined;},async put(s,k,value,v){store.set(s+'|'+k,{value,v});}};
   const bubbles=[{id:'p-0',box:{x:0,y:0,w:1,h:1},text:'HEY, ARE YOU OKAY? YOU LOOK PALE.',confidence:90}];
   for(const env of [a,load({translator:mockTranslator('unavailable').api})]){const ctx=env.ctx;ctx.fetch=async()=>({ok:true,blob:async()=>({size:4})});ctx.FileReader=class{readAsDataURL(){this.result='data:image/png;base64,QUJD';setTimeout(()=>this.onload());}};
-    store.set('ocr|'+require('crypto').createHash('sha256').update('data:image/png;base64,QUJD').digest('hex'),{value:bubbles,v:'test-ocr-appearance3'});
+    store.set('ocr|'+require('crypto').createHash('sha256').update('data:image/png;base64,QUJD').digest('hex'),{value:bubbles,v:'test-ocr-appearance3-rows1'});
     const p=new env.api.Pipeline({ocr:{version:'test-ocr'},translator:new env.api.RealTranslator(settings),cache,settings,rtl:false});const out=await p.process({naturalWidth:800,naturalHeight:600,currentSrc:'http://x/a.png'},new AbortController().signal);assert.equal(out.length,1);}
   const keys=[...store.keys()].filter(k=>k.startsWith('tr|')).map(k=>JSON.parse(k.slice(3)).engine.id).sort();assert.deepEqual(keys,['chrome','opus']);});
 fs.writeFileSync(path.join(__dirname,'chrome-translator-results.json'),JSON.stringify(tests,null,2));console.log('NOT: Sahte Translator global'+"'"+'i ile birim testi; gerçek Chrome çeviri kalitesi testi değildir.');

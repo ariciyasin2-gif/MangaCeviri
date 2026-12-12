@@ -269,13 +269,78 @@
       if (ra !== rb) this.p[ra] = rb;
     }
   }
+  // Oyun durum penceresi: "HP 12,345/12,345", "STR: 45  AGI: 30", "Remaining points: 0"; bir satırda birden çok değer olabilir.
+  const STAT = "HP|MP|XP|EXP|SP|LVL?|LEVEL|ATK|DEF|STR|AGI|INT|VIT|PER|SENSE|DEX|LUK|LUCK|SPD|MANA|HEALTH|STAMINA|FATIGUE|RANK|SCORE|POINTS?|STRENGTH|AGILITY|VITALITY|INTELLIGENCE|PERCEPTION";
+  const STATUS_LINE = new RegExp(`^(?:[-•·*]\\s*)?(?:(?:(?:${STAT})\\b[\\s:+=.\\-]*|(?!(?:${STAT})\\b)\\p{L}[\\p{L}'’\\-]*(?:\\s\\p{L}[\\p{L}'’\\-]*){0,2}\\s*[:=]\\s*)[+\\-]?\\d[\\d.,\\s/%+\\-]*)+$`, "iu");
+  const STAT_LABEL = new RegExp(`^(?:${STAT})[.:：]?$`, "i");
+  // Durum kısaltması yalnızca ilk dalla eşleşir ve satır uzunluğu sınırlıdır; uzun, kötü niyetli bir satır kalıbı yavaşlatamaz.
+  const statusLine = t => t.trim().length <= 120 && STATUS_LINE.test(t.trim());
+  // Tam durum satırı: sayılı değer, "Name: Sung Jinwoo", "[STATUS]", "[Quest] Daily training 0/100", "Push-ups 0/100".
+  const KEY_VALUE = /^(?:[-•·*]\s*)?[\[(<【]?\p{L}[\p{L}'’.\-]*[\])>】]?(?:\s+[\p{L}'’.\-]+){0,2}\s*[:：]\s*[\p{L}\p{N}\[("'“+\-]/u;
+  const PROGRESS = /^(?:[-•·*]\s*)?[\p{L}\[<【][^\d]{0,40}[\[(]?\d[\d.,]*\s*\/\s*\d[\d.,]*\s*(?:%|[a-z]{1,3})?[\])]?$/iu;
+  const statusRow = t => statusLine(t) || KEY_VALUE.test(t.trim()) || PROGRESS.test(t.trim()) || /^[\[<【]\s*\p{L}[^\]>】]{1,29}[\]>】]/u.test(t.trim());
+  // Yalnız sayı parçası: "32", "12,345/12,345", "[0/100]", "0/10km", "75%", "12:30"; rakamın yanında okunan O ("1OO") sıfırdır.
+  const NUMERIC = /^[\[(]?[+\-]?\d[\d.,]*(?:\s*[/~:]\s*\d[\d.,]*)?\s*(?:%|[a-z]{1,3}\.?)?[\])]?$/i;
+  const numericFragment = t => NUMERIC.test(t.trim().replace(/[\dOo.,/]+/g, m => /\d/.test(m) ? m.replace(/[Oo]/g, "0") : m));
+  // Tek rakam ("1") çizgiden de okunur; iki rakam ya da "/" "%" taşıyan değer güçlüdür.
+  const strongNumber = t => /\d\D?\d|[/%]/.test(t);
+  // Etiket: harf içerir, rakam içermez, en çok 4 kelime, cümle sonu noktalaması yok ("Remaining points", "[Quest] Daily training").
+  const labelLike = t => /\p{L}/u.test(t) && !/\d/.test(t) && t.trim().split(/\s+/).length <= 4 && !/[.!?…,;]["'”’)]*$/u.test(t.trim());
+  // Güçlü etiket: iki noktayla biter ("NAME:") ya da tek başına durum kısaltmasıdır ("HP", "LV.").
+  const strongLabel = t => /^[\[(]?\p{L}[^:：]{0,30}[:：]$/u.test(t.trim()) || STAT_LABEL.test(t.trim());
+  /** Sayı, güçlü etikete ya da (iki rakamlıysa) kısa etikete bağlanır; metin değeri yalnızca aynı satırdaki "NAME:" gibi etikete bağlanır. */
+  function fitsValue(label, value, below) {
+    if (numericFragment(value)) return strongLabel(label) || labelLike(label) && strongNumber(value);
+    return !below && /[:：]$/.test(label.trim()) && !/[:：]$/.test(value.trim()) && !statusRow(value) && value.trim().split(/\s+/).length <= 6;
+  }
+  // Kısa replik sesleri: tek başına noktalamasız da geçer ("WAIT", "UGH"); english-words.js yüklenmese de tanınır.
+  const SPEECH = new Set(("no go hi hey ah oh huh why yes run help wait stop what ok okay wow ugh ow hmm hah heh hehe haha ahaha hoho aah ahh ohh ooh uhh umm " +
+    "ouch oops phew whew whoa yikes geez jeez sheesh tch tsk hmph argh gah bah ack eek yay yeah yep yup nope nah psst shh pfft grr kuh keuk heuk huk " +
+    "hyung noona oppa unnie sunbae ahjussi ajussi senpai sensei").split(" "));
+  // Sözlükteki iki harfli girdilerin çoğu parça ya da yabancı kelimedir ("es"); yalnız bu listeler kelime sayılır.
+  // SHORT_ALONE tek başına da replik olur ("ME?", "UH..."), diğerleri yalnız cümle içinde ("IS IT?").
+  const SHORT_ALONE = new Set("aw eh ha hm me so uh um up us we ya yo".split(" "));
+  const SHORT_WORDS = new Set([...SHORT_ALONE, ..."a i am an as at be by do he if in is it my of on or to".split(" ")]);
+  let englishWords;
+  function known(x) {
+    if (SPEECH.has(x)) return true;
+    if (x.length <= 2) return SHORT_WORDS.has(x);
+    // english-words.js ilk kullanımda Set olur; yüklenmemişse yalnız yukarıdaki listeler kullanılır.
+    englishWords ??= new Set(typeof globalThis.MangaFlowEnglishWords === "string" ? globalThis.MangaFlowEnglishWords.split(" ") : []);
+    return englishWords.has(x);
+  }
+  // Uzatılmış ses: "NOOO" → "no", "HUHHH" → "huh"; "NNN" tek harfe iner ve hiçbir kelimeye uymaz. Çift harf ("IIN") kısaltılmaz.
+  const variants = w => [w, w.replace(/(\p{L})\1{2,}/gu, "$1$1"), w.replace(/(\p{L})\1{2,}/gu, "$1")].filter(x => x.length >= Math.min(2, w.length));
+  function knownWord(w) {
+    const [base, tail] = w.split(/['’]/);
+    // Kısaltma: "DON'T", "I'M", "ISN'T".
+    if (tail !== undefined) return /^(?:s|t|d|m|ll|re|ve)$/.test(tail) && (known(base) || tail === "t" && known(base.replace(/n$/, "")));
+    return variants(w).some(known);
+  }
+  /** Kısa gerçek replik: her parça bilinen kelime ya da ünlem, harf dışında yalnız konuşma noktalaması; harf boyu karışık parça ("CaN") gürültüdür. */
+  function speechLine(t) {
+    // Kekeleme: "N-NO!" → "NO!", "W-WHAT?!" → "WHAT?!".
+    const s = t.trim().replace(/(?<!\p{L})(\p{L}{1,2})-(?=\1)/giu, "");
+    if (!/^[\p{L}'’‘\s.,!?…~"“”()\-–—]+$/u.test(s)) return false;
+    // Büyük/küçük biçimi benzer harfler (u/U, o/O, s/S, w/W...) OCR'da karışır, harf boyu denetimine girmez: "HuH?" geçer, "CaN" geçmez.
+    const caseOk = w => { const x = w.replace(/[ckopsuvwxz]/gi, ""); return x === x.toUpperCase() || x.slice(1) === x.slice(1).toLowerCase(); };
+    const words = (s.match(/\p{L}+(?:['’]\p{L}+)?/gu) || []).map(w => caseOk(w) ? w.toLowerCase() : null);
+    if (!words.length || words.length > 5 || !words.every(w => w && knownWord(w))) return false;
+    // Noktalamasız satır ünlem ya da 3+ harfli kelime ister: "MOVE" ve çizgilerden okunan "ILL", "I I" elenir; "MOVE!", "OH NO" kalır.
+    const punct = /[!?.…~]/.test(s);
+    if (words.length > 1) return punct || words.some(w => w.length > 2 || variants(w).some(x => SPEECH.has(x)));
+    // Tek kelimede iki harfli olan yalnız replik olabilenlerdendir: "ME?" kalır, "TO?" elenir.
+    const [w] = words;
+    return /['’]/.test(w) ? punct : variants(w).some(x => SPEECH.has(x) || punct && (x.length > 2 ? known(x) : SHORT_ALONE.has(x)));
+  }
+  /** Tek satırlık düşük güvenli grup: kısa replik ve durum satırı 50 güvende, ünlem/soru işaretli replik 45'te de kalır. */
+  const keepShort = (t, c) => c >= 50 && (statusRow(t) || speechLine(t)) || /[!?…]|\.\./.test(t) && speechLine(t);
   /** Çizimden gelen "|/=~" gibi gürültü satırlarını eler; harf oranı düşük satır metin değildir. */
-  const statusLine = t => /^(?:HP|MP|XP|EXP|SP|LVL?|LEVEL|ATK|DEF|STR|AGI|INT|VIT|MANA|HEALTH|RANK|SCORE|POINTS?)\b[\s:+=.\-]*\d[\d.,\s/%+\-]*$/i.test(t.trim());
-  const shortLine = t => /^(?:no|go|hi|hey|ah|oh|huh|why|yes|run|help|hey|wait|stop|what|ok|okay|wow|ugh|ow)[?!.…]*$/i.test(t.trim());
   function looksLikeText(t) {
     const chars = t.replace(/\s/g, "").replace(/[.,!?'"…\-]/g, "");
     const letters = (t.match(/\p{L}/gu) ?? []).length;
-    if (statusLine(t)) return true;
+    // Sayısı çok durum satırı ("STR: 45  AGI: 30", "- Push-ups: [0/100]") harf oranına takılmaz.
+    if (statusLine(t) || PROGRESS.test(t.trim())) return true;
     return letters > 0 && letters / Math.max(1, chars.length) >= 0.6;
   }
   /** Balon satırlarını birleştirir; satır sonunda tireyle bölünen kelimeyi ("SOME-" + "THING") geri birleştirir. */
@@ -289,36 +354,88 @@
     }
     return out.replace(/\s+/g, " ").trim();
   }
+  /** b, a'nın sağında ve aynı satırdadır: dikeyde örtüşür, boyları yakındır, aradaki boşluk satır boyunun 12 katını aşmaz. */
+  function rightOf(a, b) {
+    const mh = Math.min(a.h, b.h), gap = b.x - (a.x + a.w);
+    return verticalOverlap(a, b) >= 0.6 * mh && Math.max(a.h, b.h) <= 1.6 * mh && gap >= -0.25 * mh && gap <= 12 * mh;
+  }
+  /**
+   * Durum penceresinde değer, etiketinden ayrı kutu olarak okunur: "HP" + "12,345/12,345", "NAME:" + "SUNG JINWOO" (sağda), "LEVEL" / "32" (altta).
+   * Etiket ve değeri tek birim (satır) olur. Sahipsiz tek rakam çizgi gürültüsü olabilir, atılır.
+   */
+  function rowUnits(ls, gapFactor) {
+    const partner = new Map(), taken = new Set();
+    const pair = (i, j) => { partner.set(i, j); taken.add(i).add(j); };
+    const byX = ls.map((_, i) => i).sort((a, b) => ls[a].box.x - ls[b].box.x);
+    for (const i of byX) {
+      if (taken.has(i) || numericFragment(ls[i].text)) continue;
+      const next = byX.find((j) => j !== i && rightOf(ls[i].box, ls[j].box));
+      if (next !== undefined && !taken.has(next) && fitsValue(ls[i].text, ls[next].text)) pair(i, next);
+    }
+    for (const j of byX) {
+      if (taken.has(j) || !numericFragment(ls[j].text)) continue;
+      const b = ls[j].box;
+      let above;
+      for (const i of byX) {
+        const a = ls[i].box, mh = Math.min(a.h, b.h), gap = b.y - (a.y + a.h);
+        if (i === j || taken.has(i) || gap < -0.25 * mh || gap > gapFactor * mh || Math.max(a.h, b.h) > 2.5 * mh
+            || horizontalOverlap(a, b) < 0.5 * Math.min(a.w, b.w)) continue;
+        if (above === undefined || a.y > ls[above].box.y) above = i;
+      }
+      if (above !== undefined && fitsValue(ls[above].text, ls[j].text, true)) pair(above, j);
+    }
+    const units = [];
+    ls.forEach((l, i) => {
+      if (taken.has(i) && !partner.has(i)) return;
+      const lines = partner.has(i) ? [l, ls[partner.get(i)]] : [l];
+      if (lines.length === 1 && numericFragment(l.text) && !strongNumber(l.text)) return;
+      units.push({ lines, box: lines.reduce((box, x) => unionBox(box, x.box), l.box), status: lines.length > 1 || statusRow(l.text) });
+    });
+    return units;
+  }
   function groupLines(lines, opts = {}) {
     const { minConfidence = 45, minLineConfidence = 30, minLetters = 2, gapFactor = 0.9, overlapRatio = 0.25, singleLineConfidence = 70 } = opts;
-    const ls = lines.filter((l) => l.text.trim().length > 0 && l.confidence >= minLineConfidence && l.box.w > 0 && l.box.h > 0 && looksLikeText(l.text));
+    const ls = lines.filter((l) => l.text.trim().length > 0 && l.confidence >= minLineConfidence && l.box.w > 0 && l.box.h > 0
+      && (looksLikeText(l.text) || numericFragment(l.text)));
+    const units = rowUnits(ls, gapFactor);
     // Dikey komşuları tararken eşit koordinatlı balonların özgün sırasını koru.
-    const byY = ls.map((_, index) => index).sort((a, b) => ls[a].box.y - ls[b].box.y);
-    const uf = new UnionFind(ls.length);
-    for (let first = 0; first < byY.length; first++) {
-      const i = byY[first], a = ls[i].box;
-      for (let second = first + 1; second < byY.length; second++) {
-        const j = byY[second];
-        const b = ls[j].box;
-        if (b.y > a.y + a.h * (1 + gapFactor)) break;
-        const ho = horizontalOverlap(a, b);
-        if (ho / Math.min(a.w, b.w) < overlapRatio) continue;
-        // Balonun yanındaki büyük SFX ("WHOOSH") satır yüksekliğiyle ayrılır: aynı balonun satırları benzer boydadır.
-        if (Math.max(a.h, b.h) > 2.5 * Math.min(a.h, b.h)) continue;
-        const gap = Math.max(0, Math.max(a.y, b.y) - Math.min(a.y + a.h, b.y + b.h));
-        if (gap <= gapFactor * Math.min(a.h, b.h) && Math.abs((a.x+a.w/2)-(b.x+b.w/2)) < Math.max(a.w,b.w)*0.35 && Math.abs(a.y-b.y)>Math.min(a.h,b.h)*0.4) uf.union(i, j);
+    const byY = units.map((_, index) => index).sort((a, b) => units[a].box.y - units[b].box.y);
+    const link = (apart = () => false) => {
+      const uf = new UnionFind(units.length);
+      for (let first = 0; first < byY.length; first++) {
+        const i = byY[first], a = units[i].box;
+        if (apart(i)) continue;
+        for (let second = first + 1; second < byY.length; second++) {
+          const j = byY[second];
+          const b = units[j].box;
+          if (b.y > a.y + a.h * (1 + gapFactor)) break;
+          if (apart(j)) continue;
+          const ho = horizontalOverlap(a, b);
+          if (ho / Math.min(a.w, b.w) < overlapRatio) continue;
+          // Balonun yanındaki büyük SFX ("WHOOSH") satır yüksekliğiyle ayrılır: aynı balonun satırları benzer boydadır.
+          if (Math.max(a.h, b.h) > 2.5 * Math.min(a.h, b.h)) continue;
+          const gap = Math.max(0, Math.max(a.y, b.y) - Math.min(a.y + a.h, b.y + b.h));
+          if (gap <= gapFactor * Math.min(a.h, b.h) && Math.abs((a.x+a.w/2)-(b.x+b.w/2)) < Math.max(a.w,b.w)*0.35 && Math.abs(a.y-b.y)>Math.min(a.h,b.h)*0.4) uf.union(i, j);
+        }
       }
-    }
+      return uf;
+    };
+    let uf = link();
+    // Durum penceresi: kümede en az iki tam satır ("Level: 32", "HP" + değer) varsa her satır ayrı balon kalır; aradaki düz metin kendi içinde birleşir.
+    const root = units.map((_, i) => uf.find(i)), rows = new Map();
+    units.forEach((u, i) => { if (u.status) rows.set(root[i], (rows.get(root[i]) || 0) + 1); });
+    if ([...rows.values()].some((n) => n > 1)) uf = link((i) => units[i].status && rows.get(root[i]) > 1);
     const clusters = /* @__PURE__ */ new Map();
-    ls.forEach((l, i) => {
+    units.forEach((u, i) => {
       const r = uf.find(i);
       const arr = clusters.get(r);
-      if (arr) arr.push(l);
-      else clusters.set(r, [l]);
+      if (arr) arr.push(u);
+      else clusters.set(r, [u]);
     });
     const out = [];
-    for (const group of clusters.values()) {
-      group.sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x);
+    for (const cluster of clusters.values()) {
+      cluster.sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x);
+      const group = cluster.flatMap((u) => u.lines);
       let box = group[0].box;
       let chars = 0;
       let weighted = 0;
@@ -331,11 +448,11 @@
       const text = joinLines(group.map((l) => l.text));
       const confidence = weighted / chars;
       const letters = (text.match(/\p{L}/gu) ?? []).length;
-      if (confidence < minConfidence || letters < minLetters) continue;
-      // Çizim çizgileri tek satırlık, düşük güvenli "ES", "NNN", "CaN A |" gibi sahte balonlar üretir.
+      // Yalnız sayıdan oluşan grup ("1234", "O/1OO") çeviriye tek başına gitmez.
+      if (confidence < minConfidence || letters < minLetters || group.every((l) => numericFragment(l.text))) continue;
+      // Çizim çizgileri tek satırlık, düşük güvenli "ES", "NNN", "CaN A |" gibi sahte balonlar üretir; kısa gerçek replik ve durum satırı kalır.
       const words = (text.match(/\p{L}{3,}/gu) ?? []).length;
-      if (group.length === 1 && confidence < singleLineConfidence && words < 2
-          && !(confidence >= 50 && (shortLine(text) || statusLine(text)))) continue;
+      if (cluster.length === 1 && confidence < singleLineConfidence && words < 2 && !keepShort(text, confidence)) continue;
       out.push({ box, text, confidence, lineCount: group.length, lines: group });
     }
     return sortReadingOrder(out, opts.rtl);
@@ -354,7 +471,18 @@
         rowH = it.box.h;
       }
     }
-    return rows.flatMap((r) => r.sort((a, b) => rtl ? b.box.x - a.box.x : a.box.x - b.box.x));
+    return rows.flatMap((r) => {
+      // Satırı açan yüksek öğe (uzun balon) bir yanda kalıyorsa yanındakiler kendi aralarında satır satır okunur:
+      // iki sütunlu durum penceresi sütun sütun dizilmez. Öğe ortadaysa ya da yanındakiler tek satırsa sıra eskisiyle aynıdır.
+      const [first, ...rest] = r, xs = rest.map((it) => it.box.x);
+      const lead = rtl ? first.box.x > Math.max(...xs) : first.box.x < Math.min(...xs);
+      const tail = rtl ? first.box.x < Math.min(...xs) : first.box.x > Math.max(...xs);
+      if (rest.length > 1 && (lead || tail)) {
+        const inner = sortReadingOrder(rest, rtl);
+        return lead ? [first, ...inner] : [...inner, first];
+      }
+      return r.sort((a, b) => rtl ? b.box.x - a.box.x : a.box.x - b.box.x);
+    });
   }
   function dedupeBubbles(items) {
     const kept = [];
@@ -626,7 +754,8 @@
     }
     async readImage(img, signal, timing, source, read, picture) {
       const {ocr, cache, settings} = this.deps;
-      const ocrCacheVersion = ocr.version + '-appearance3';
+      // Gruplama değişince sürüm artar; eski önbellekteki görseller bir kez yeniden gruplanır.
+      const ocrCacheVersion = ocr.version + '-appearance3-rows1';
       // Başka kökenden gelen görselin pikselleri okunamaz. İçerik anahtarı ilk okumada adres ve boyutla eşlenir;
       // sonraki açılışlarda önbellekte sonucu olan görsel yeniden indirilmez.
       const alias = !source && img?.naturalWidth ? 'url:' + imageKey(img.currentSrc || img.src, img.naturalWidth, img.naturalHeight) : null;
