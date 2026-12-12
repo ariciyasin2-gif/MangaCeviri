@@ -31,13 +31,18 @@
 - OPUS-MT'nin aynı cümleyi iki üç kez yazması ("Dış tanrılar. Dış tanrılar.") ve kaynakta olmayan kısa replik eklemesi ("... - Evet.") temizlenir. Önbellekteki eski OPUS çevirileri bu nedenle bir kez yenilenir.
 - Çeviri grubu imzaları ("PR leafsky", "TL: Kaiser", "Translated by ...") ve site adresleri ("Asura.gg/discord Asurascans.com") çevirmene gönderilmez, özgün hâlleriyle kalır. Claude modunda bunlar için ücret ödenmez ve bu satırlar sayfayı "bazı balonlar çevrilemedi" diye işaretlemez. "Raw meat" veya "Cleaning up" gibi konuşmalar imza sayılmaz.
 - Tümü büyük harfli balonlarda kişi adları korunur: "WHERE ARE YOU GOING, JINWOO?" modele "Where are you going, Jinwoo?" olarak gider. Önceden ad küçük harfe iniyor, model de onu küçük yazıyor veya kelime sanıyordu ("Did you see rose?" → "Gördün mü? Rose?"). Ad, OPUS sözlüğünde olmayan, İngilizce ekle bitmeyen ve "the", "his", "three" gibi bir kelimeden sonra gelmeyen kelimedir. "Rose" veya "Cha" gibi aynı zamanda İngilizce kelime olan adlar tanınmaz; bunlar için seri sözlüğü kullanılmalıdır.
+- Yarım çevrilmiş İngilizce ("Tamam, let's go!", "Seriously mi?", "Here's the translation: …") gösterilmez. Türkçede de geçen kısa kelimeler (ne, on, son, can) bu denetime takılmaz; cümle başındaki "Okay," veya "Seriously," artık karakter adı sayılıp aynen korunmaz.
+- Sözlük terimleri Türkçe ek alabilir: "gölge ordusu" için "gölge ordumuz", "Avcı" için "Avcı'ya", "Kılıç" için "Kılıcı" doğru sayılır. OPUS ek getirince artık kelime kelime çeviriye düşülmez. Claude ve Gemma talimatları buna göre güncellendi; eski önbellek kayıtları bir kez yenilenir.
+- Kısa gerçek replikler ("HUH?", "N-NO!", "NOOO!", "OH, NO!") düşük OCR güveninde de korunur; "NNN" gibi çizim gürültüsü elenmeye devam eder.
+- Oyun durum pencerelerinde her satır ("HP 12,345/12,345", "STR: 45  AGI: 30", "[Quest] Daily training 0/100") ayrı balon olur ve yukarıdan aşağı okunur; ayrı okunan sayı etiketine bağlanır. İki satırı da "X: Y" biçiminde olan bir konuşma balonu artık ikiye bölünür. Önbellekteki sayfalar bir kez yeniden gruplanır.
+- Küçük balonlarda uzun Türkçe kelimeler heceden bölünür, kutu gerekirse görsel ve komşu balonlar içinde kalarak en çok 1,4 kat büyür; metin kesilmez. Kenarlık, iç boşluk, object-fit/object-position, CSS ölçekleme, iç kaydırma kapları ve sonradan kayan içerik kutu konumunda hesaba katılır. Katman, görselin boş yerlerine tıklamayı engellemez.
 - Bağlamla çelişen deyim kısayolları atlanır. Kaynakta olmayan "dün", "yarın" veya "sonra" gibi eklemeler içeren öneriler reddedilir.
 - Düşük güvenli dikey ve hafif eğik satırlar için OCR bir kez döndürülerek yeniden denenir.
 - Arka plan kenarlarda güvenilir iki ton gösteriyorsa çeviri kutusu düz renk yerine ince bir geçişle kapatılır.
 
 ## Testler ve bilinen sınırlar
 
-`npm test` 75 testi, `npm run test:ui` menüyü, `npm run test:toggle` iki sekmeli Claude ve önbellek senaryolarını sahte Claude yanıtlarıyla sınar. `npm run test:browser` gerçek PaddleOCR ve OPUS-MT ile çalışır. Gerçek Claude isteği gönderilmedi.
+`npm test` 101 testi, `npm run test:ui` menüyü, `npm run test:toggle` iki sekmeli Claude ve önbellek senaryolarını sahte Claude yanıtlarıyla sınar. `npm run test:browser` gerçek PaddleOCR ve OPUS-MT ile çalışır. Gerçek Claude isteği gönderilmedi.
 
 İki gerçek manga görseliyle yapılan okuma ölçümünde (`npm run test:reading`) 25 grubun 6'sı imza veya site adresi olarak ayrılır ve çevirmene gitmez; 15'i çevrilir. Çevrilmeyen 4 grup tek kelimelik takma adlardır ("Oaks", "Rue", "Kaiser"). Bunlar tek başına bir karakter adından ayırt edilemediği için özgün hâlleriyle kalır. Canlı manga sitesinde uzun süreli okuma testi yapılmadı.
 
