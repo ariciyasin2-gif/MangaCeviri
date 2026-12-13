@@ -249,8 +249,8 @@ function loadEngine(onState) {
 }
 /** Modelleri yükler ve küçük bir boş çalıştırmayla WASM çekirdeklerini/belleği hazırlar (ilk gerçek görsel daha hızlı başlar). */
 export async function warmupPaddle(onState) {
-  keepPaddleWarm();
   if (warmupPromise) return warmupPromise;
+  keepPaddleWarm();
   const run = lastRun.then(async () => {
     const { ort, det, rec } = await loadEngine(onState);
     await det.run({ [det.inputNames[0]]: new ort.Tensor('float32', new Float32Array(3 * 64 * 64), [1, 3, 64, 64]) });

@@ -132,7 +132,34 @@
       this.limits = limits;
     }
     dbp;
-    putsSincePrune = {ocr: 0, tr: 0};
+    // Eski çevirileri kaybetmeden düz metin anahtarlarını küçük gruplarla taşı.
+    async migrateKeys(db) {
+      const prefix = '{"engine":';
+      const range = globalThis.IDBKeyRange?.bound(prefix, prefix + '\uffff');
+      for (;;) {
+        const source = db.transaction('tr').objectStore('tr');
+        const keys = await req(source.getAllKeys(range, range ? 16 : undefined));
+        const old = keys.filter(k => typeof k === 'string' && k.startsWith(prefix)).slice(0,16);
+        if (!old.length) return;
+        const hashed = await Promise.all(old.map(key => globalThis.MangaFlowTranslation.hashIdentity(key)));
+        const tx = db.transaction('tr','readwrite'), s = tx.objectStore('tr');
+        const totals = await this.totals(s);
+        for (const [i,key] of old.entries()) {
+          const rec = await req(s.get(key));
+          if (!rec) continue;
+          const next = hashed[i], existing = await req(s.get(next));
+          s.delete(key);
+          totals.bytes -= rec.size;
+          if (existing) { totals.entries--; continue; }
+          rec.size += next.length - key.length;
+          rec.key = next;
+          totals.bytes += rec.size;
+          s.put(rec);
+        }
+        s.put(totals);
+        await done(tx);
+      }
+    }
     db() {
       if (!this.dbp) {
         this.dbp = new Promise((res, rej) => {
@@ -144,7 +171,10 @@
               store.createIndex("lastUsed", "lastUsed");
             }
           };
-          open.onsuccess = () => res(open.result);
+          open.onsuccess = () => {
+            const db = open.result;
+            this.migrateKeys(db).then(() => res(db), error => { db.close(); rej(error); });
+          };
           open.onerror = () => rej(open.error);
         });
         this.dbp.catch(() => this.dbp = void 0);
@@ -206,8 +236,8 @@
       s.put(rec);
       s.put(totals);
       await done(tx);
-      if (++this.putsSincePrune[store] >= 50) {
-        this.putsSincePrune[store] = 0;
+      const limit = this.limits[store];
+      if (totals.entries > limit.maxEntries || totals.bytes > limit.maxBytes) {
         await this.prune(store);
       }
     }

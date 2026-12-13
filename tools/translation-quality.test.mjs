@@ -128,3 +128,11 @@ test('OCR düzeltmeleri sıradan kelimenin harflerini değiştirmez ("lien" → 
   assert.equal(prepareSource('LIEN ON THE PROPERTY'), 'Lien on the property');
   assert.equal(prepareSource('AN ALIEN? NIL. SOIL AND OIL.'), 'An alien? Nil. Soil and oil.');
 });
+
+test('Belirteçle başlayan unvan çevrilir, tek isimli seslenme korunur',()=>{
+  assert.equal(check('The King is coming.','Kral geliyor.'),null);
+  assert.equal(check('The King is coming.','The King geliyor.')?.hard,true);
+  for(const n of ['Jinwoo!','Minho?'])assert.equal(check(n,n),null,n);
+  for(const w of ['Run!','Wait!','Attack!','Seriously?'])assert.equal(check(w,w)?.hard,true,w);
+  assert.equal(check('Rose!','Rose!',{Rose:'Rose'}),null);
+});

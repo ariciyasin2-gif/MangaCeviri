@@ -98,7 +98,10 @@
     const common = new Set("The This That What Where When Why Who How Hello Please Thank Thanks Take Stay Come Go Yes No Don't Wait Look Let's I'm I'll You're It's But And Are Do We You He She They My Your Our His Her Master Father Mother Hunter System Level".split(" "));
     for (const b of request.balloons) for (const match of b.text.matchAll(/\b[A-Z][a-z]{2,}(?:[- ][A-Z][a-z]{2,})?\b/g)) {
       const name = match[0], prefix = b.text.slice(0, match.index).trim(), suffix = b.text.slice(match.index + name.length);
-      const likelyName = name.includes(' ') || /^\s*[:,]/.test(suffix) || (prefix && !/[.!?]$/.test(prefix));
+      if (name.includes(' ') && BEFORE_NOUN.test(name.slice(0,name.indexOf(' ')+1))) continue;
+      const call = !prefix && /^[!?]+$/.test(suffix.trim()) && /^[A-Z][a-z]{3,}$/.test(name)
+        && !knownWord(name.toLowerCase()) && !ENGLISH_ENDING.test(name.toLowerCase());
+      const likelyName = call || name.includes(' ') || /^\s*[:,]/.test(suffix) || (prefix && !/[.!?]$/.test(prefix));
       // Cümle başındaki söz ve ünlem ("Okay,", "Seriously,", "Huh,") ad değildir; korunursa çevrilmeden kalır ("Okay, gidelim!").
       const lower = name.toLowerCase(), discourse = SENTENCE_START.test(prefix) && (ENGLISH.has(lower) || NOT_NAMES.has(lower) || SOUND.test(lower));
       if (likelyName && !discourse && !isTranslatedName(name, prefix, suffix) && !suffix.startsWith("'") && !name.split(/[- ]/).every(w => common.has(w)) && !Object.keys(out).some(k => k.toLowerCase() === name.toLowerCase())) out[name] = name;
@@ -380,14 +383,15 @@
     const r = normalizeRequest(request);
     return JSON.stringify({ engine: { id: engine.id, model: engine.model, version: engine.version }, prompt: PROMPT_VERSION, glossary: Object.entries(protectedGlossary(r)).sort(([a], [b]) => a.localeCompare(b)), balloons: r.balloons, previous: ["claude","hybrid"].includes(engine.id) ? r.previous : undefined });
   }
-  // Geçmiş metnini IndexedDB anahtarına yazma. Bağlamsız kayıtların anahtarı değişmez.
+  // Anahtarda sözlük, konuşma veya geçmişi açık olarak saklama.
   async function storageIdentity(engine, request) {
-    const key = cacheIdentity(engine, request);
-    if (!["claude","hybrid"].includes(engine.id) || !request.previous?.length) return key;
+    return hashIdentity(cacheIdentity(engine, request));
+  }
+  async function hashIdentity(key) {
     const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
     return "context:" + Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
   }
-  const api = { DEFAULT_SETTINGS, normalizeOverlayFont, sanitizeSettings, memoryOptions, dialogue, storageIdentity, PROMPT_VERSION, GEMMA_MODEL, gemmaPrompt, OPUS, CHROME, wasmThreads, MODES, glossary, options, normalizeRequest, protectedGlossary, terms, termRegex, hasTerm, issue, settle, validate, cacheIdentity, prepareSource, splitSentences, trimRepeats, isCredit, continues, canJoinBalloons, joinSources, splitTranslation, continuationGroups };
+  const api = { DEFAULT_SETTINGS, normalizeOverlayFont, sanitizeSettings, memoryOptions, dialogue, storageIdentity, hashIdentity, PROMPT_VERSION, GEMMA_MODEL, gemmaPrompt, OPUS, CHROME, wasmThreads, MODES, glossary, options, normalizeRequest, protectedGlossary, terms, termRegex, hasTerm, issue, settle, validate, cacheIdentity, prepareSource, splitSentences, trimRepeats, isCredit, continues, canJoinBalloons, joinSources, splitTranslation, continuationGroups };
   root.MangaFlowTranslation = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(globalThis);

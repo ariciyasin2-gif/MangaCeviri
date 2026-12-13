@@ -116,12 +116,12 @@
             <option value="ollama">TranslateGemma 4B (deneysel)</option>
           </select>
         </label>
-        <p id="hybridNote" class="note info" hidden>Sık kullanılan kalıplar anında çevrilir. Diğer replikler için önce OPUS-MT sonucu görünür. Seçilen replikler, gerektiğinde önceki bir İngilizce balonla birlikte yerel TranslateGemma’ya gönderilir. Claude kullanılmaz. Belleği korumak için modeller sırayla yüklenebilir.</p>
+        <p id="hybridNote" class="note info" hidden>Sık kullanılan kalıplar anında çevrilir. Diğer replikler için önce OPUS-MT sonucu görünür. Seçilen replikler, gerektiğinde önceki en fazla üç İngilizce replikle birlikte yerel TranslateGemma’ya gönderilir. Claude kullanılmaz. Belleği korumak için modeller sırayla yüklenebilir.</p>
         <p class="note" id="hybridStats" hidden aria-live="polite"></p>
         <button id="prepareChrome" class="btn soft block">Chrome çevirisini hazırla</button>
         <p id="chromeNote" class="note info" aria-live="polite">Chrome yerleşik çeviri kontrol ediliyor. Çeviri bu bilgisayarda yapılır; konuşma metni çeviri sunucusuna gönderilmez. İngilizce→Türkçe dil paketini ilk kullanımda Chrome indirir.</p>
         <div id="claudeBox" class="claude" hidden>
-          <p class="note">İsteğe bağlı. OCR ve tam sayfa görseli bu cihazda işlenir. Claude seçilince yalnızca balon metinleri ve kırpılmış balon görüntüleri Anthropic'e gönderilir; API hesabınızdan ücret alınabilir. OPUS-MT'ye dönüş yalnızca aşağıdaki seçeneğe izin verirseniz yapılır.</p>
+          <p class="note">İsteğe bağlı. OCR ve tam sayfa görseli bu cihazda işlenir. Claude seçilince balon metinleri, kırpılmış balon görüntüleri ve etkin genel ve seri sözlükleri Anthropic'e gönderilir. Bağlantı sınaması ve çeviri ücretli olabilir. OPUS-MT'ye dönüş yalnızca aşağıdaki seçeneğe izin verirseniz yapılır.</p>
           <label class="field">API anahtarı<input id="claudeKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-..." /></label>
           <label class="field">Claude modeli
             <select id="claudeModel"><option value="claude-haiku-5-5">Haiku 5.5 (hızlı, ucuz, önerilen)</option><option value="claude-sonnet-5-5">Sonnet 5.5 (daha iyi, ~20 kat pahalı)</option><option value="claude-opus-5-5">Opus 5.5 (en iyi, ~40 kat pahalı)</option></select>
@@ -139,7 +139,7 @@
       <details class="card fold">
         <summary><span>Bölüm hafızası</span></summary>
         <div class="fold-body">
-          <label class="toggle"><span>Önceki konuşmaları kullan<small>Claude API için geçerlidir. Hibrit mod gerektiğinde bir önceki İngilizce balonu yerel olarak kullanır.</small></span><input type="checkbox" class="switch" id="chapterMemory"></label>
+          <label class="toggle"><span>Önceki konuşmaları kullan<small>Claude API için geçerlidir. Hibrit mod gerektiğinde önceki en fazla üç İngilizce repliği yerel olarak kullanır.</small></span><input type="checkbox" class="switch" id="chapterMemory"></label>
           <p class="note info">Açıkken önceki İngilizce ve Türkçe konuşmalar Claude’a gönderilir. Bu, API ücretini artırabilir. Bölüm değişince geçmiş sıfırlanır.</p>
           <label class="field">Hafıza derinliği
             <select id="memoryDepth">

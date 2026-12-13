@@ -138,6 +138,15 @@ async function main() {
     });
     assert.deepEqual(registered.flatMap(s => s.matches), ['http://127.0.0.1/*']);
     console.log('PASS Eski geniş izin tek başına sayfayı etkinleştirmez; yalnızca açıkça kaydedilen okuma kökeni otomatikleşir.');
+    const secondSite = await startSite();
+    try {
+      const outside = await browser.newPage();
+      await outside.goto('http://127.0.0.1:'+secondSite.address().port+'/wrong-port');
+      await outside.waitForTimeout(1000);
+      assert.equal(await outside.locator('#mangaflow-root').count(),0);
+      await outside.close();
+      console.log('PASS Aynı sunucunun izin verilmeyen portunda çeviri başlamaz.');
+    } finally { await new Promise(resolve=>secondSite.close(resolve)); }
     const openTab = async pathname => {
       const tab = await browser.newPage();
       await tab.goto(site + pathname);
@@ -260,6 +269,10 @@ async function main() {
     await other.waitForFunction(()=>true);
     for (let i = 0; i < 100 && await count() === before; i++) await other.waitForTimeout(100);
     assert.equal(await count(), before + 1);
+    await settle(600);
+    await other.evaluate(()=>document.querySelector('img[src="/fails.png"]').remove());
+    await settle(500);
+    await other.evaluate(()=>{const img=new Image(800,600);img.src='/fails.png';document.body.append(img);img.scrollIntoView();});
     await settle(7500);
     assert.equal(await count(), before + 1, 'Başarısız Claude isteği kendiliğinden yeniden gönderildi.');
     assert.ok((await sendOther({type:'getStatus'})).status.warnings.some(w=>/Claude çevirisi tamamlanamadı/.test(w)));

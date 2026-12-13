@@ -1,4 +1,16 @@
-# MangaFlow 0.5.0
+# MangaFlow 0.5.0-rc.6
+
+## 13 Aralık 2026
+
+- Claude sınaması sürerken motor, model, anahtar veya genel ayar değişirse geç gelen yanıt yeni seçimi değiştiremez. Önbellek temizliği nedeniyle bekletilen resimler hata sayılmaz. Aynı resim sayfadan kaldırılıp yeniden eklenirse başarısız Claude isteği tekrarlanmaz.
+- Okuma adresi protokol, alan adı ve bağlantı noktasıyla doğrulanır. İzin verilmezse eklenti başlatılmaz.
+- Çeviri önbelleği anahtarlarında sözlük metni yerine SHA-256 özeti tutulur. Her sitede eski kayıtlar o sitenin önbelleği ilk açıldığında dönüştürülür. Bu işlem çeviri metnini şifrelemez.
+- Claude modunda pikselleri okunamayan dış görseller güncel içerik özetiyle denetlenir. Bu ek kontrol indirme gerektirebilir.
+- Kısmi çeviri sayısı menüde görünür. Tek başına seslenme olarak kullanılan Jinwoo! gibi adlar korunur. The King gibi unvanlar otomatik olarak özel ad kabul edilmez.
+- Oturumlar kısa olsa da önbellek sınırı uygulanır. OCR ısınmasının tekrarlanması boşta bellek bırakmayı engellemez. Sistem yazı tipi eşleşmeleri korunur.
+- Yerel denemede iki manga görseli üç tur işlendi. Her tur 25 gruptan altısı imza veya site adresi olarak ayrıldı. 15 grup çevrildi, dört grup eksik kaldı. Canlı Claude kullanılmadı.
+
+## 0.5.0 sürüm adaylarındaki diğer değişiklikler
 
 ## Claude maliyeti ve güvenlik
 
@@ -7,7 +19,7 @@
 - Başarısız bir Claude isteği kendiliğinden yeniden gönderilmez. Yeniden denemek için **Geçerli sayfayı çevir** kullanılır. Eksik kalan balonlarda yalnızca eksik olanlar yeniden gönderilir.
 - Claude modunda **Önbelleği temizle**, açık sayfadaki görselleri kendiliğinden yeniden çeviriye göndermez.
 - Elle düzeltilen metinler bölüm hafızasına eklenmez, Claude'a veya hibrit bağlama gönderilmez.
-- Menüdeki gizlilik metni düzeltildi. OCR ve tam görsel cihazda işlenir. Claude seçiliyse balon metinleri ve kırpılmış balon görüntüleri Anthropic'e gönderilir.
+- Menüdeki gizlilik metni düzeltildi. OCR ve tam görsel cihazda işlenir. Claude seçiliyse balon metinleri, kırpılmış balon görüntüleri ve etkin sözlükler Anthropic'e gönderilir. Bölüm hafızası açıksa önceki konuşmalar da paylaşılır.
 - Claude yapılandırılmış çıktıyı desteklemeyen bir modelde yalnızca o model için biçimsiz yanıta geçer. Diğer modeller etkilenmez.
 
 ## Doğru sonuç ve izinler
@@ -22,7 +34,7 @@
 - Çeviri önbelleği her 50 kayıtta bütün kayıtları belleğe yüklemek yerine toplam boyutu izler ve gerektiğinde en eski kayıtları siler.
 - PaddleOCR bir dakika kullanılmazsa bellekten çıkarılır. En büyük görsel boyutu cihaz belleğine göre sınırlanır.
 - **Önbelleği temizle** OPUS-MT ve TranslateGemma'nın bellek içi önbelleklerini de boşaltır. Ollama model bilgisi 15 saniye saklanır ve her istekte yeniden sorgulanmaz.
-- Başka bir alan adından gelen görselin OCR sonucu önbellekteyse görsel yeniden indirilmez. İlk okumada görselin adresi ve boyutu içerik anahtarıyla eşlenir.
+- Yerel motorlarda başka bir alan adından gelen görselin OCR sonucu önbellekteyse görsel yeniden indirilmez. İlk okumada görselin adresi ve boyutu içerik anahtarıyla eşlenir.
 - Kaydırma sırasında yalnızca ekrandaki ve ekrana yakın çeviri kutularının konumu ölçülür. Uzun bölümlerde her görsel için düzen hesabı yapılmaz.
 
 ## Çeviri ve görünüm
@@ -42,7 +54,7 @@
 
 ## Testler ve bilinen sınırlar
 
-`npm test` 101 testi, `npm run test:ui` menüyü, `npm run test:toggle` iki sekmeli Claude ve önbellek senaryolarını sahte Claude yanıtlarıyla sınar. `npm run test:browser` gerçek PaddleOCR ve OPUS-MT ile çalışır. Gerçek Claude isteği gönderilmedi.
+`npm test` ana testleri, `npm run test:ui` menüyü, `npm run test:toggle` iki sekmeli Claude ve önbellek senaryolarını sahte Claude yanıtlarıyla sınar. `npm run test:browser` gerçek PaddleOCR ve OPUS-MT ile çalışır. Gerçek Claude isteği gönderilmedi.
 
 İki gerçek manga görseliyle yapılan okuma ölçümünde (`npm run test:reading`) 25 grubun 6'sı imza veya site adresi olarak ayrılır ve çevirmene gitmez; 15'i çevrilir. Çevrilmeyen 4 grup tek kelimelik takma adlardır ("Oaks", "Rue", "Kaiser"). Bunlar tek başına bir karakter adından ayırt edilemediği için özgün hâlleriyle kalır. Canlı manga sitesinde uzun süreli okuma testi yapılmadı.
 

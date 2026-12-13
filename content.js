@@ -623,7 +623,7 @@
       const textStyle = appearance.estimateTextStyle?.(samples);
       const inkColors = appearance.estimateInkColors?.(samples, colors?.bg);
       const match = candidates.length >= 2 && matcher.match(lines.map(line => ({...line, inkColors})), candidates);
-      const mangaFont = match ? candidates.find(font => font.family === match)?.name : undefined;
+      const mangaFont = match ? (candidates.find(font => font.family === match)?.name ?? match) : undefined;
       styled.push({...balloon, bg: colors?.bg, background:colors?.background, fg: colors?.fg, textStyle, inkColors, mangaFont});
     }
     return styled;
@@ -755,10 +755,10 @@
     async readImage(img, signal, timing, source, read, picture) {
       const {ocr, cache, settings} = this.deps;
       // Gruplama değişince sürüm artar; eski önbellekteki görseller bir kez yeniden gruplanır.
-      const ocrCacheVersion = ocr.version + '-appearance3-rows1';
+      const ocrCacheVersion = ocr.version + '-appearance3-rows1' + (settings.overlayFont || settings.matchTextStyle === false ? '-fixed' : '');
       // Başka kökenden gelen görselin pikselleri okunamaz. İçerik anahtarı ilk okumada adres ve boyutla eşlenir;
       // sonraki açılışlarda önbellekte sonucu olan görsel yeniden indirilmez.
-      const alias = !source && img?.naturalWidth ? 'url:' + imageKey(img.currentSrc || img.src, img.naturalWidth, img.naturalHeight) : null;
+      const alias = settings.translationMode !== 'claude' && !source && img?.naturalWidth ? 'url:' + imageKey(img.currentSrc || img.src, img.naturalWidth, img.naturalHeight) : null;
       const known = alias ? await cache.get("ocr", alias, ocrCacheVersion).catch(() => undefined) : undefined;
       abortIfNeeded(signal);
       let bubbles = typeof known === 'string' ? await cache.get("ocr", known, ocrCacheVersion) : undefined;
@@ -1010,7 +1010,7 @@
     const retryAfter = new Map();
     let clearing = false;
     let generation = 0;
-    const permanentKeys = /* @__PURE__ */ new Set();
+    const permanentKeys = new Set(), pausedKeys = new Set();
     const queue = new TaskQueue(1, (key, err) => {
       if (err instanceof PermanentError) permanentKeys.add(key);
       pushError(key, err);
@@ -1043,6 +1043,10 @@
       overlay.setMatchTextStyle(settings.matchTextStyle);
       overlay.setMatchTextColor(settings.matchTextColor);
       overlay.setOverlayFont(settings.overlayFont);
+      // Görünüm değişiklikleri çeviriyi yeniden başlatmadan sonraki OCR işlemlerine ulaşır.
+      for (const stage of [pipeline,previewPipeline]) {
+        if (stage) stage.deps.settings = {...stage.deps.settings,overlayFont:settings.overlayFont,matchTextStyle:settings.matchTextStyle};
+      }
       if (settings.debugMock !== prevMock || settings.readingDirection!==prevDirection || JSON.stringify(Contract.options(settings))!==prevTranslation || generation === 0) {
         if (generation > 0) manualRun=null;
         generation++;queue.cancelAll({includeRunning:true});
@@ -1057,7 +1061,7 @@
         partialElements = new WeakSet();
         attempts.clear();
         retryAfter.clear();
-        permanentKeys.clear();
+        permanentKeys.clear(); pausedKeys.clear();
         errors.length = 0;
         hybridStats=null;
         lastEngine = 'Henüz çeviri yapılmadı';
@@ -1213,7 +1217,7 @@
         previews.delete(img);
         updatePriority(key);
         if (!matchingImages(key).length) {
-          permanentKeys.delete(key);
+          if (settings.translationMode !== 'claude') permanentKeys.delete(key);
           attempts.delete(key);
           retryAfter.delete(key);
         }
@@ -1224,7 +1228,7 @@
     function newChapter() {
       translator.hybrid?.clear();
       manualRun=null;warnings.length=0;
-      permanentKeys.clear();
+      permanentKeys.clear(); pausedKeys.clear();
       attempts.clear();
       retryAfter.clear();
       errors.length = 0;
@@ -1318,7 +1322,7 @@
         total++;
         if (completedElements.has(img)) done++;
         else if (partialElements.has(img)) partial++;
-        else if (permanentKeys.has(state.key)) failed++;
+        else if (permanentKeys.has(state.key) && !pausedKeys.has(state.key)) failed++;
       }
       return {
         active: true,
@@ -1349,7 +1353,7 @@
               const src=img.currentSrc || img.src;
               if (src && !img.closest('#'+HOST_ID)) manualRun.set(img,src);
             }
-            permanentKeys.clear();
+            permanentKeys.clear(); pausedKeys.clear();
             attempts.clear();
             retryAfter.clear();
             errors.length = 0;
@@ -1402,7 +1406,7 @@
               if(!r?.ok) throw Error(r?.error || 'Motor önbelleği temizlenemedi.');
             })]).then(() => {
               attempts.clear();
-              permanentKeys.clear();
+              if (settings.translationMode !== 'claude') { permanentKeys.clear(); pausedKeys.clear(); }
               retryAfter.clear();
               stitchCache.clear();
               errors.length = 0;
@@ -1412,7 +1416,7 @@
               overlay.clear();
               // Claude modunda temizlik, sayfadaki görselleri kendiliğinden yeniden ücretli çeviriye göndermez.
               if (settings.translationMode === 'claude') {
-                for (const state of watcher.states.values()) permanentKeys.add(state.key);
+                for (const state of watcher.states.values()) { permanentKeys.add(state.key); pausedKeys.add(state.key); }
                 onWarning('Önbellek temizlendi. Bu sayfayı Claude ile yeniden çevirmek için Geçerli sayfayı çevir düğmesini kullanın.');
               }
               reply({ok: true, status: status()});
@@ -1455,6 +1459,8 @@
     return destroy;
   }
   function start() {
+    const originsKey = 'mangaflow.readerOrigins';
+    const allowed = origins => Array.isArray(origins) && origins.includes(location.origin);
     window.__mangaflow?.destroy();
     let stopPage, stopped = false, revision = 0;
     function applyPower(enabled) {
@@ -1465,9 +1471,8 @@
       }
     }
     function onStorage(changes, area) {
-      if (area !== 'local' || !changes[ENABLED_KEY]) return;
-      revision++;
-      applyPower(changes[ENABLED_KEY].newValue !== false);
+      if (area !== 'local' || (!changes[ENABLED_KEY] && !changes[originsKey])) return;
+      refreshPower();
     }
     function destroy() {
       stopped = true;
@@ -1477,10 +1482,13 @@
     }
     window.__mangaflow = { destroy };
     chrome.storage.onChanged.addListener(onStorage);
-    const initialRevision = revision;
-    void chrome.storage.local.get(ENABLED_KEY).then(stored => {
-      if (!stopped && revision === initialRevision) applyPower(stored[ENABLED_KEY] !== false);
-    }).catch(() => {});
+    function refreshPower() {
+      const current = ++revision;
+      void chrome.storage.local.get([ENABLED_KEY, originsKey]).then(stored => {
+        if (!stopped && current === revision) applyPower(stored[ENABLED_KEY] !== false && allowed(stored[originsKey]));
+      }).catch(() => { if (!stopped && current === revision) applyPower(false); });
+    }
+    refreshPower();
   }
   start();
 })();

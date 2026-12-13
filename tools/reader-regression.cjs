@@ -66,8 +66,7 @@ async function prepareExtension(directory) {
     const translations=input.balloons.map(b=>({id:b.id,text:'Merhaba dostum!'}));
     return Response.json({content:[{type:'text',text:JSON.stringify({translations})}]});
   })`));
-  manifest.content_scripts = [{matches: [LOCAL_SITE], run_at: 'document_idle',
-    js: ['english-words.js', 'translation-contract.js', 'chrome-translator.js', 'manga-fonts.js', 'font-matcher.js', 'overlay-renderer.js', 'hybrid-translator.js','chapter-memory.js','content-store.js', 'content.js']}];
+  manifest.content_scripts = [];
   await fs.writeFile(manifestFile, JSON.stringify(manifest));
   await fs.writeFile(path.join(directory, 'offscreen.js'), fakeOffscreen);
 }
@@ -301,6 +300,16 @@ async function main() {
       await tab.goto(site + pathname);
       return tab;
     };
+    await worker.evaluate(origin => chrome.storage.local.set({'mangaflow.readerOrigins':[origin]}), site);
+    const registered = await worker.evaluate(async()=>{
+      for(let i=0;i<100;i++){
+        const scripts=await chrome.scripting.getRegisteredContentScripts();
+        if(scripts.some(s=>s.id==='mangaflow-sites')) return scripts;
+        await new Promise(resolve=>setTimeout(resolve,50));
+      }
+      throw Error('Okuma sitesi kaydı oluşmadı.');
+    });
+    assert.deepEqual(registered.flatMap(s => s.matches), ['http://127.0.0.1/*']);
     const first = await openTab('/first');
     const second = await openTab('/second');
     await Promise.all([expectTranslation(first), expectTranslation(second)]).catch(async error => {

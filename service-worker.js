@@ -1,3 +1,4 @@
+import './english-words.js';
 import './translation-contract.js';
 import './manga-fonts.js';
 import {OllamaClient} from './ollama-client.js';
@@ -54,7 +55,16 @@ function ensureEngine(signal) {
   })().finally(() => { engineInit = undefined; });
   return engineInit;
 }
-async function inject(tabId){await chrome.scripting.executeScript({target:{tabId},files:CONTENT_SCRIPTS});}
+async function isReader(origin) {
+  const saved=(await chrome.storage.local.get(READER_ORIGINS))[READER_ORIGINS];
+  return Array.isArray(saved) && saved.includes(origin) && !!sitePattern(origin);
+}
+async function inject(tabId,requested){
+  const tab=await chrome.tabs.get(tabId);
+  const origin=new URL(tab.url).origin;
+  if((requested && requested!==origin)||!await isReader(origin))throw Error('Bu okuma adresi için izin verilmedi.');
+  await chrome.scripting.executeScript({target:{tabId},files:CONTENT_SCRIPTS});
+}
 const mangaFontAssets = new Map();
 function readMangaFont(name) {
   const font = globalThis.MangaFlowFonts.find(name);
@@ -92,7 +102,11 @@ if(m.type==='engine'&&m.op==='cancel'){
   return chrome.runtime.sendMessage({...m,target:'engine'}).catch(()=>({ok:true}));
 }
 const signal=await requireEnabled();
-if(m.type==='inject'){await inject(m.tabId);return {ok:true};}
+if(m.type==='inject'){
+  if(s.id!==chrome.runtime.id||s.url?.split(/[?#]/)[0]!==chrome.runtime.getURL('popup/popup.html'))throw Error('Geçersiz etkinleştirme isteği.');
+  await inject(m.tabId,m.origin);
+  return {ok:true};
+}
 if(m.type==='mangaFont'){
   if(s.id!==chrome.runtime.id)throw Error('Yetkisiz yazı tipi isteği.');
   const result=await readMangaFont(m.name);signal.throwIfAborted();return {ok:true,result};
@@ -239,6 +253,7 @@ if(m.type==='claudeCancel'){claudeJobs.get(m.requestId)?.abort();reply({ok:true}
   const {key,model,chapterMemory,memoryDepth}=await claudeSetup(m.type==='claudeProbe'?m.key:undefined,m.type==='claudeProbe'?m.model:undefined),controller=new AbortController(),id=m.requestId||crypto.randomUUID();claudeJobs.set(id,controller);
   const signal=AbortSignal.any([power,controller.signal]);
   try{signal.throwIfAborted();if(m.type==='claudeProbe')return {ok:true,result:{model,sample:await claudeClient.probe(key,model,signal)}};
+    if(!s.tab || !await isReader(s.origin))throw Error('Okuma sitesi etkin değil.');
     if(m.expected&&m.expected.model!==model)throw Error('Claude modeli değişti; görsel yeniden çevrilecek.');
     const latest=(await chrome.storage.local.get('mangaflow.settings'))['mangaflow.settings']||{};if(globalThis.MangaFlowTranslation.options(latest).translationMode!=='claude'||globalThis.MangaFlowTranslation.options(latest).claudeModel!==model)throw Error('Claude ayarı değişti; işlem iptal edildi.');
     if(m.request.previous?.length && (!chapterMemory || m.request.previous.length > memoryDepth))throw Error('Bölüm hafızası ayarı değişti. Sayfayı yenileyin.');

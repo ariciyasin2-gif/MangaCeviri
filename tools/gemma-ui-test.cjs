@@ -17,7 +17,7 @@ const {chromium}=require('playwright'),fs=require('fs'),path=require('path'),ass
     set:async obj=>{Object.assign(db,structuredClone(obj));},remove:async keys=>{for(const k of typeof keys==='string'?[keys]:keys)delete db[k];}
    }},
    permissions:{request:async()=>window.allowPermission},
-   tabs:{query:async()=>[{id:1}],sendMessage:async(_id,message)=>{
+   tabs:{query:async()=>[{id:1}],get:async()=>({url:'https://reader.example:8443/page'}),sendMessage:async(_id,message)=>{
     if(message.type==='chapterPreview') return {ok:true,pairs};
     if(message.type==='clearChapter') pairs=[];
     if(message.type==='clearCorrections')window.clearCorrectionsCount=(window.clearCorrectionsCount||0)+1;
@@ -33,8 +33,9 @@ const {chromium}=require('playwright'),fs=require('fs'),path=require('path'),ass
      for(const listener of changedListeners)listener({'mangaflow.enabled':{oldValue,newValue:m.enabled}},'local');
      return {ok:true,enabled:m.enabled};
     }
+    if(m.type==='inject')window.injected=true;
     if(m.type==='ollamaProbe')return {ok:!window.failProbe,error:'Ollama kapalı',result:{model:'translategemma:4b',version:'a'.repeat(64)}};
-    if(m.type==='claudeProbe'){window.claudeProbeCount++;window.lastProbeKey=m.key;return window.failClaudeProbe?{ok:false,error:'Claude API anahtarı geçersiz (401)'}:{ok:true,result:{model:m.model||'claude-haiku-5-5',sample:'Seni dinliyorum.'}};}
+    if(m.type==='claudeProbe'){window.claudeProbeCount++;if(window.holdProbe)await new Promise(resolve=>window.releaseProbe=resolve);window.lastProbeKey=m.key;return window.failClaudeProbe?{ok:false,error:'Claude API anahtarı geçersiz (401)'}:{ok:true,result:{model:m.model||'claude-haiku-5-5',sample:'Seni dinliyorum.'}};}
     return {ok:true,result:{supported:false}};
    }}
   };
@@ -138,6 +139,17 @@ const {chromium}=require('playwright'),fs=require('fs'),path=require('path'),ass
  assert.equal(await page.evaluate(async()=>Object.hasOwn(await chrome.storage.local.get('mangaflow.claudeKey'),'mangaflow.claudeKey')),true);
  console.log('PASS Kaydedilmiş sahte anahtarla başarılı sınama Claude motorunu seçer.');
 
+ await page.evaluate(()=>window.holdProbe=true);
+ await page.locator('#claudeKey').fill(fakeKey+'late');
+ await page.locator('#saveClaude').click();
+ await page.waitForFunction(()=>!!window.releaseProbe);
+ await mode.selectOption('opus');
+ await page.evaluate(()=>{window.holdProbe=false;window.releaseProbe();});
+ await page.waitForFunction(()=>!document.querySelector('#saveClaude').disabled);
+ assert.equal(await mode.inputValue(),'opus');
+ assert.equal(await page.evaluate(async()=>(await chrome.storage.local.get('mangaflow.claudeKey'))['mangaflow.claudeKey']),fakeKey);
+ await mode.selectOption('claude');
+ console.log('PASS Geç gelen sınama sonucu OPUS seçimini veya anahtarı değiştirmedi.');
  await page.locator('summary').filter({hasText:'Bölüm hafızası'}).click();
  assert.equal(await page.locator('#chapterMemory').isChecked(),false);
  assert.equal(await page.locator('#memoryDepth').inputValue(),'6');
@@ -167,4 +179,13 @@ const {chromium}=require('playwright'),fs=require('fs'),path=require('path'),ass
  assert.equal(await page.evaluate(async()=>Object.hasOwn(await chrome.storage.local.get('mangaflow.claudeKey'),'mangaflow.claudeKey')),false);
  assert.equal(await page.evaluate(()=>window.claudeProbeCount),probesBefore);
  console.log('PASS Erişim izni reddedilirse anahtar saklanmaz ve sınama yapılmaz.');
+ await page.evaluate(()=>document.querySelector('#activate').click());
+ await page.waitForFunction(()=>document.querySelector('#permNote').textContent.includes('İzin verilmedi'));
+ assert.equal(await page.evaluate(()=>!!window.injected),false);
+ assert.equal(await page.evaluate(async()=>Object.hasOwn(await chrome.storage.local.get('mangaflow.readerOrigins'),'mangaflow.readerOrigins')),false);
+ console.log('PASS Site izni reddedilince eklenti çalıştırılmadı ve site kaydedilmedi.');
+ const text=await page.evaluate(()=>{renderProgress({total:3,done:2,partial:1});return document.querySelector('#progressText').textContent;});
+ assert.match(text,/1 kısmi/);
+ assert.doesNotMatch(text,/hazır/);
+ console.log('PASS Eksik çeviri menüde kısmi gösterildi.');
  }finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1;});

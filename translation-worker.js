@@ -1,3 +1,4 @@
+import './english-words.js';
 import { TranslatorRouter } from './translator-providers.js';
 let sequence = 0, chain = Promise.resolve();
 const pending = new Map();

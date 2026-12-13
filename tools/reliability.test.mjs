@@ -80,3 +80,37 @@ test('Değişmeyen resim ikinci kez indirilmez, değişen piksel izi eski çevir
     assert.equal(reads,2);
   } finally {delete ctx.OffscreenCanvas;await c.close();}
 });
+
+test('Sözlük içeren eski kayıt açık anahtar bırakmadan taşınır ve tekrar çevrilmez',async()=>{
+  const c=new Cache(crypto.randomUUID()), C=ctx.MangaFlowTranslation;
+  const request={balloons:[{id:'1',text:'Wait here!'}],glossary:{SECRET:'Gizli'}};
+  const old=C.cacheIdentity(engine,request), key=await C.storageIdentity(engine,request);
+  assert.ok(old.includes('Gizli'));
+  assert.match(key,/^context:[a-f0-9]{64}$/);
+  await c.put('tr',old,'Burada bekle!',1);
+  await c.close();
+  assert.equal(await c.get('tr',old,1),undefined);
+  assert.equal(await c.get('tr',key,1),'Burada bekle!');
+  assert.equal((await c.stats()).tr.entries,1);
+  await c.close();
+});
+test('Kısa oturumlar arasında kalıcı önbellek sınırı aşılmaz',async()=>{
+  const name=crypto.randomUUID();
+  for (let i=0;i<5;i++) {
+    const c=new Cache(name,indexedDB,{tr:{maxEntries:2,maxBytes:1000}});
+    await c.put('tr','key'+i,i,1);
+    assert.ok((await c.stats()).tr.entries<=2);
+    await c.close();
+  }
+});
+test('Claude aynı adres ve boyuttaki farklı görüntüde eski OCR kutularını kullanmaz',async()=>{
+  let reads=0;
+  const c=new Cache(crypto.randomUUID());
+  const p=new Pipeline({cache:c,ocr:{version:'t',recognize:async()=>{reads++;return {width:600,height:800,lines:[]};}},settings:{translationMode:'claude'}});
+  for (const data of ['AA','AA','BB']) {
+    p.download=async()=>data;
+    await p.process({...page},new AbortController().signal);
+  }
+  assert.equal(reads,2);
+  await c.close();
+});

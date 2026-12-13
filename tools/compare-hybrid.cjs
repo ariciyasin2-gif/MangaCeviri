@@ -47,6 +47,7 @@ const dialogues=[
     await sw.evaluate(ollamaEndpoint=>chrome.storage.local.set({'mangaflow.settings':{translationMode:'hybrid',ollamaEnabled:true,ollamaEndpoint,autoTranslate:true}}),endpoint);
     const tab=await browser.newPage();
     await tab.goto(url);
+    await sw.evaluate(origin=>chrome.storage.local.set({'mangaflow.readerOrigins':[origin]}),new URL(url).origin);
     const tabId=await sw.evaluate(async url=>(await chrome.tabs.query({})).find(t=>t.url===url).id,url);
     const inject=()=>page.evaluate(tabId=>chrome.runtime.sendMessage({type:'inject',tabId}),tabId);
     const status=()=>page.evaluate(async tabId=>(await chrome.tabs.sendMessage(tabId,{type:'getStatus'})).status,tabId);

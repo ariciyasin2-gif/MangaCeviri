@@ -13,13 +13,15 @@
   // Tarayıcılar kurulu fontları listelemez; farklı örnek dizgilerde yerel fontun
   // ölçüsü fallback'ten ayrışıyorsa onu olası eşleştirme adayı olarak sun.
   const systemNames = ['Arial', 'Arial Black', 'Comic Sans MS', 'Georgia', 'Impact', 'Trebuchet MS', 'Verdana', 'Tahoma', 'Segoe UI', 'Segoe UI Variable', 'Calibri', 'Cambria', 'Candara', 'Century Gothic', 'Franklin Gothic Medium', 'Gill Sans', 'Palatino Linotype', 'Roboto', 'Noto Sans', 'DejaVu Sans', 'Liberation Sans'];
+  let installedSystemFonts;
   function systemCandidates() {
+    if (installedSystemFonts) return installedSystemFonts;
     let ctx;
     try { ctx = (typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(1, 1) : document.createElement('canvas')).getContext('2d'); } catch { return []; }
     if (!ctx) return [];
     const samples = ['Manga Flow 0123', 'iiii WWWW', 'Ğüşİöç 789'];
     const fallback = ['sans-serif', 'serif', 'monospace'].map(family => { ctx.font = `20px ${family}`; return samples.map(s => ctx.measureText(s).width); });
-    return systemNames.filter(name => {
+    return installedSystemFonts = systemNames.filter(name => {
       const escaped = '"' + name.replace(/["\\]/g, '\\$&') + '"';
       return fallback.some((base, index) => {
         ctx.font = `20px ${escaped},${['sans-serif', 'serif', 'monospace'][index]}`;
