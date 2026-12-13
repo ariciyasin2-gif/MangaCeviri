@@ -1,6 +1,6 @@
 # Üçüncü taraf lisans ve atıfları
 
-MangaFlow uygulama kodu [MIT](LICENSE) lisanslıdır. Motorlar, modeller ve yazı tipleri kendi lisanslarına tabidir. Kaynak deposu, üretilmiş motorları ve model ağırlıklarını içermez. Dağıtım paketinde bu dosya ve `licenses/` korunur.
+Manga Çeviri uygulama kodu [MIT](LICENSE) lisanslıdır. Motorlar, modeller ve yazı tipleri kendi lisanslarına tabidir. Kaynak deposu, üretilmiş motorları ve model ağırlıklarını içermez. Dağıtım paketinde bu dosya ve `licenses/` korunur.
 
 | Bileşen | Sürüm / kaynak | Lisans |
 |---|---|---|

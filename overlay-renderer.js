@@ -700,7 +700,7 @@
           if (text !== before) {
             b.edited = true;
             b.tr = text;
-            try { this.onEdit?.(img, b, index, text); } catch (error) { console.error("MangaFlow düzenleme kaydı başarısız", error); }
+            try { this.onEdit?.(img, b, index, text); } catch (error) { console.error("Manga Çeviri düzenleme kaydı başarısız", error); }
           }
           t.textContent = text;
         } else t.textContent = before;

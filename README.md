@@ -1,10 +1,12 @@
-# MangaFlow
+# Manga Çeviri
+
+> Eski adı: MangaFlow. Ayarlarınız, önbelleğiniz ve elle düzeltmeleriniz ad değişikliğinden etkilenmez.
 
 İngilizce manga ve webtoon görsellerindeki metni PaddleOCR (PP-OCR) ile okuyup Türkçeye çeviren Chrome/Edge Manifest V3 eklentisi. OCR ve varsayılan OPUS-MT çevirisi cihazda çalışır. Claude API isteğe bağlı bir bulut seçeneğidir.
 
 > Bu eklentiyi benim direktiflerimle Claude Code geliştirdi.
 
-**Kaynak sürümü 0.5.0.** [Değişiklikler](DEVAM_NOTLARI.md) · [0.5.0 GitHub sürüm sayfası](https://github.com/ariciyasin2-gif/MangaFlow/releases/tag/v0.5.0)
+**Kaynak sürümü 0.5.1.** [Değişiklikler](DEVAM_NOTLARI.md) · [0.5.1 GitHub sürüm sayfası](https://github.com/ariciyasin2-gif/MangaCeviri/releases/tag/v0.5.1)
 
 | Çeviri motoru | Durum |
 |---|---|
@@ -73,22 +75,22 @@ Canlı Claude isteği ve gerçek bir manga sitesinde uzun süreli okuma bu sür�
 
 ## Kolay kurulum (Node.js gerekmez)
 
-1. [0.5.0 sürüm sayfasından](https://github.com/ariciyasin2-gif/MangaFlow/releases/tag/v0.5.0) **`MangaFlow-0.5.0.zip`** dosyasını indirin. ZIP yaklaşık 384 MB ve PaddleOCR ile OPUS-MT modellerini içerir.
-2. ZIP'e sağ tıklayıp **Tümünü ayıkla** ile bir klasöre çıkartın (ör. `C:\MangaFlow`). Bu klasörü silmeyin; Chrome eklentiyi oradan çalıştırır.
+1. [0.5.1 sürüm sayfasından](https://github.com/ariciyasin2-gif/MangaCeviri/releases/tag/v0.5.1) **`MangaCeviri-0.5.1.zip`** dosyasını indirin. ZIP yaklaşık 384 MB ve PaddleOCR ile OPUS-MT modellerini içerir.
+2. ZIP'e sağ tıklayıp **Tümünü ayıkla** ile bir klasöre çıkartın (ör. `C:\MangaCeviri`). Bu klasörü silmeyin; Chrome eklentiyi oradan çalıştırır.
 3. Chrome'da `chrome://extensions` (Edge'de `edge://extensions`) sayfasını açın, sağ üstten **Geliştirici modu**nu açın.
 4. **Paketlenmemiş öğe yükle**'ye tıklayıp çıkarttığınız, içinde `manifest.json` bulunan klasörü seçin.
-5. Yapboz simgesinden MangaFlow'u sabitleyin. Varsayılan çeviri motoru **OPUS-MT**'dir (konuşma diline daha uygun). Belleği az olan bilgisayarlarda menüden **Chrome çevirisini hazırla** ile daha hafif Chrome çevirisine geçebilirsiniz (Chrome 138+).
-6. Bir manga/webtoon bölümünde MangaFlow → **Bu sayfada etkinleştir** deyin, izin isterse **İzin ver**. Aşağı kaydırdıkça balonlar Türkçeye çevrilir.
+5. Yapboz simgesinden Manga Çeviri'yi sabitleyin. Varsayılan çeviri motoru **OPUS-MT**'dir (konuşma diline daha uygun). Belleği az olan bilgisayarlarda menüden **Chrome çevirisini hazırla** ile daha hafif Chrome çevirisine geçebilirsiniz (Chrome 138+).
+6. Bir manga/webtoon bölümünde Manga Çeviri → **Bu sayfada etkinleştir** deyin, izin isterse **İzin ver**. Aşağı kaydırdıkça balonlar Türkçeye çevrilir.
 
 ### İsteğe bağlı: Claude ile daha anlamlı çeviri
 
 Menüde **Çeviri motoru → Claude (kendi API anahtarınla)** seçilebilir. Claude balonları kırpılmış görüntüleriyle birlikte görür: süslü yazıdaki OCR hatalarını düzeltir, deyimleri anlamına göre çevirir, konuşmanın tonunu ve sen/siz kullanımını korur.
 
 1. API hesabınızı ve kullanım bakiyenizi [Claude Platform](https://platform.claude.com/) üzerinden kontrol edin.
-2. **API Keys** bölümünden anahtar oluşturun, MangaFlow menüsündeki alana yapıştırıp **Kaydet ve sına**'ya tıklayın.
+2. **API Keys** bölümünden anahtar oluşturun, Manga Çeviri menüsündeki alana yapıştırıp **Kaydet ve sına**'ya tıklayın.
 3. Modeli menüden seçin. Maliyet model, metin ve görsel miktarına bağlıdır.
 
-Bu mod açıkken balon metinleri ve balonların kırpılmış görüntüleri Anthropic'e gönderilir. API anahtarını MangaFlow ayarlarına girin. Claude hata verirse OPUS-MT ancak **OPUS-MT'ye dönüşe izin ver** seçiliyken devreye girer.
+Bu mod açıkken balon metinleri ve balonların kırpılmış görüntüleri Anthropic'e gönderilir. API anahtarını Manga Çeviri ayarlarına girin. Claude hata verirse OPUS-MT ancak **OPUS-MT'ye dönüşe izin ver** seçiliyken devreye girer.
 
 Görseller başka bir alan adından geliyorsa menüde **Görsel sunucusuna izin ver ve çevir** düğmesi çıkar. 8 GB RAM yeterlidir; okurken gereksiz sekmeleri kapatmak akıcılığı artırır.
 
@@ -108,7 +110,7 @@ npm run build
 
 `assets:install` paket içi WASM dosyalarını, PP-OCR ve OPUS modellerini hazırlar. Yaklaşık 600 MB veri indirir; kullanılan npm paketleri kilitlidir, indirmeler boyut/SHA-256 kontrolünden geçer. İndirmeler **geliştirme/paket hazırlama** sırasında yapılır. Çalışan eklenti uzaktan JavaScript veya model yüklemez. Node/npm yalnızca geliştirici kurulumunda gerekir.
 
-`dist/MangaFlow-0.5.0.zip` dosyasını çıkartın. Chrome'da `chrome://extensions`, Edge'de `edge://extensions` sayfasında geliştirici modunu açıp çıkarttığınız, `manifest.json` içeren klasörü **Paketlenmemiş öğe yükle** ile seçin. Manga bölümünde araç çubuğundaki MangaFlow simgesinden etkinleştirin.
+`dist/MangaCeviri-0.5.1.zip` dosyasını çıkartın. Chrome'da `chrome://extensions`, Edge'de `edge://extensions` sayfasında geliştirici modunu açıp çıkarttığınız, `manifest.json` içeren klasörü **Paketlenmemiş öğe yükle** ile seçin. Manga bölümünde araç çubuğundaki Manga Çeviri simgesinden etkinleştirin.
 
 **Okuma → Yazı stilini eşleştir** seçeneği OCR satırlarının kalınlığını ve eğimini yaklaşık olarak çeviri kutularına uygular. Ayar mevcut kutuları anında biçimlendirir.
 
@@ -128,7 +130,7 @@ Bu klasörden yalnızca beklenen varlık yolları okunur; her dosyanın özeti d
 
 ## Chrome yerleşik çeviri modu (alternatif)
 
-Chrome 138+ masaüstünde tarayıcının yerleşik **Translator API**'si kullanılır (`chrome-translator.js`). Çeviri bu bilgisayarda yapılır; konuşma metni bir çeviri sunucusuna gönderilmez. İngilizce→Türkçe dil paketini ilk kullanımda Chrome indirir ve Chrome indirmeyi yalnızca bir kullanıcı tıklamasıyla başlatır: MangaFlow penceresinde **“Chrome çevirisini hazırla”** düğmesine bir kez tıklayın. Paket hazır olana kadar, API yoksa veya bu cihazda kullanılamıyorsa OPUS-MT otomatik kullanılır ve durum alanında uyarı gösterilir. Chrome hazırken 500 MB'lık OPUS modeli önceden yüklenmez. Çeviri önce içerik betiğinde denenir; sitenin kökeninde paket görünmezse eklenti kökenindeki offscreen belgesinde yapılır. Önbellek kayıtları Chrome sürümüyle ayrılır, OPUS kayıtlarıyla karışmaz. Sayı veya ad denetimini geçmeyen balon gösterilir ama turuncu noktayla işaretlenir; Chrome çevirisi hata verirse OPUS-MT uyarıyla kullanılır. Gerçek Chrome çeviri kalitesi bu depoda otomatik test edilmedi (test Chromium'unda dil paketi indirilemiyor).
+Chrome 138+ masaüstünde tarayıcının yerleşik **Translator API**'si kullanılır (`chrome-translator.js`). Çeviri bu bilgisayarda yapılır; konuşma metni bir çeviri sunucusuna gönderilmez. İngilizce→Türkçe dil paketini ilk kullanımda Chrome indirir ve Chrome indirmeyi yalnızca bir kullanıcı tıklamasıyla başlatır: Manga Çeviri penceresinde **“Chrome çevirisini hazırla”** düğmesine bir kez tıklayın. Paket hazır olana kadar, API yoksa veya bu cihazda kullanılamıyorsa OPUS-MT otomatik kullanılır ve durum alanında uyarı gösterilir. Chrome hazırken 500 MB'lık OPUS modeli önceden yüklenmez. Çeviri önce içerik betiğinde denenir; sitenin kökeninde paket görünmezse eklenti kökenindeki offscreen belgesinde yapılır. Önbellek kayıtları Chrome sürümüyle ayrılır, OPUS kayıtlarıyla karışmaz. Sayı veya ad denetimini geçmeyen balon gösterilir ama turuncu noktayla işaretlenir; Chrome çevirisi hata verirse OPUS-MT uyarıyla kullanılır. Gerçek Chrome çeviri kalitesi bu depoda otomatik test edilmedi (test Chromium'unda dil paketi indirilemiyor).
 
 ## TranslateGemma modu (deneysel)
 
@@ -182,4 +184,4 @@ Tarayıcı testi ayrı geçici profil kullanır; gerçek Chrome profilini deği�
 
 ## Lisans
 
-MangaFlow kaynakları [MIT](LICENSE) lisanslıdır. Transformers.js, ONNX Runtime, PP-OCR ve OPUS modelinin kendi lisansları ayrıdır. OPUS modeli ve düzeltilmiş tokenizer CC BY 4.0 atıf koşullarıyla kullanılır; kaynak ve değişiklik bildirimi paketlerde korunur. Model ağırlıkları ve derlenmiş motorlar Git geçmişine dahil değildir.
+Manga Çeviri kaynakları [MIT](LICENSE) lisanslıdır. Transformers.js, ONNX Runtime, PP-OCR ve OPUS modelinin kendi lisansları ayrıdır. OPUS modeli ve düzeltilmiş tokenizer CC BY 4.0 atıf koşullarıyla kullanılır; kaynak ve değişiklik bildirimi paketlerde korunur. Model ağırlıkları ve derlenmiş motorlar Git geçmişine dahil değildir.

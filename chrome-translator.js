@@ -8,7 +8,7 @@
   const MESSAGES = {
     unsupported: "Chrome yerleşik çeviri bu tarayıcıda yok; OPUS-MT kullanıldı.",
     unavailable: "Chrome yerleşik çeviri bu cihazda İngilizce→Türkçe için kullanılamıyor; OPUS-MT kullanıldı.",
-    downloadable: "Chrome çeviri dil paketi henüz indirilmedi: MangaFlow penceresinde “Chrome çevirisini hazırla” düğmesine tıklayın. Bu arada OPUS-MT kullanıldı.",
+    downloadable: "Chrome çeviri dil paketi henüz indirilmedi: Manga Çeviri penceresinde “Chrome çevirisini hazırla” düğmesine tıklayın. Bu arada OPUS-MT kullanıldı.",
     downloading: "Chrome çeviri dil paketi indiriliyor; bu arada OPUS-MT kullanıldı."
   };
   function fallbackMessage(state) { return MESSAGES[state] || MESSAGES.unavailable; }

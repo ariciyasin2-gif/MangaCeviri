@@ -1,3 +1,9 @@
+# Manga Çeviri 0.5.1
+
+- Eklentinin adı **MangaFlow**'dan **Manga Çeviri**'ye değişti. Chrome'daki ad, menü başlığı ve mesajlar güncellendi. İç ayar ve önbellek anahtarları değişmedi; ayarlar, önbellek ve elle düzeltmeler korunur.
+- GitHub deposunun adı **MangaCeviri** oldu. Eski bağlantılar GitHub tarafından yeni adrese yönlendirilir. Kurulum paketi artık `MangaCeviri-<sürüm>.zip` adıyla yayımlanır.
+- Kodda başka bir değişiklik yoktur.
+
 # MangaFlow 0.5.0
 
 ## Son düzeltmeler (rc.7)

@@ -1,5 +1,5 @@
 name: Hata bildirimi
-description: Tekrarlanabilir bir MangaFlow hatası bildirin.
+description: Tekrarlanabilir bir Manga Çeviri hatası bildirin.
 labels: [bug]
 body:
   - type: markdown
@@ -23,7 +23,7 @@ body:
     id: environment
     attributes:
       label: Ortam
-      description: İşletim sistemi, tarayıcı/sürüm, MangaFlow sürümü, seçili motor/model ve kurulum yöntemi.
+      description: İşletim sistemi, tarayıcı/sürüm, Manga Çeviri sürümü, seçili motor/model ve kurulum yöntemi.
     validations:
       required: true
   - type: textarea

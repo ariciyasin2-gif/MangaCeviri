@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
-  "name": "MangaFlow",
-  "version": "0.5.0",
+  "name": "Manga Çeviri",
+  "version": "0.5.1",
   "description": "İngilizce manga görsellerini aşağı kaydırdıkça Türkçeye çevirir.",
   "minimum_chrome_version": "116",
   "permissions": [
@@ -20,7 +20,7 @@
   },
   "action": {
     "default_popup": "popup/popup.html",
-    "default_title": "MangaFlow"
+    "default_title": "Manga Çeviri"
   },
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"

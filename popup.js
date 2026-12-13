@@ -63,7 +63,7 @@ async function send(msg) {
   try {
     return await chrome.tabs.sendMessage(tabId, msg);
   } catch {
-    return { ok: false, error: "Bu sayfada MangaFlow etkin değil" };
+    return { ok: false, error: "Bu sayfada Manga Çeviri etkin değil" };
   }
 }
 function render(status) {
@@ -227,7 +227,7 @@ async function toggleGlobal() {
     globalEnabled = reply.enabled;
     await refresh();
   } catch (error) {
-    $("globalError").textContent = `MangaFlow ayarı değiştirilemedi. ${error.message}`;
+    $("globalError").textContent = `Manga Çeviri ayarı değiştirilemedi. ${error.message}`;
     $("globalError").hidden = false;
   } finally {
     globalBusy = false;
@@ -381,7 +381,7 @@ async function init() {
     renderGlobalState();
   } catch {
     $("globalState").textContent = "Genel ayar okunamadı";
-    $("globalError").textContent = "MangaFlow penceresini yeniden açıp deneyin.";
+    $("globalError").textContent = "Manga Çeviri penceresini yeniden açıp deneyin.";
     $("globalError").hidden = false;
   }
   $("activate").addEventListener("click", () => void activate().catch(e=>{$("permNote").textContent=e.message;}));

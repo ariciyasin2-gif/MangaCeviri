@@ -4,10 +4,10 @@ Bu paket **kaynak deposudur**. Hazır eklentinin yüzlerce MB model/WASM dosyala
 
 ## Kolay yol: GitHub web arayüzü
 
-1. `MangaFlow-GitHub-Kaynak.zip` dosyasını çıkartın. İçinde README, LICENSE, `.github`, `.gitignore`, kod ve tools bulunan **MangaFlow** klasörü oluşur.
-2. GitHub hesabınızda **New repository** seçin. Adı `MangaFlow`, açıklaması “Yerel OCR ve çoklu çeviri motoru destekli manga çeviri eklentisi” olabilir. İnsanların katkı verebilmesi için **Public** seçin.
+1. `MangaCeviri-GitHub-Kaynak.zip` dosyasını çıkartın. İçinde README, LICENSE, `.github`, `.gitignore`, kod ve tools bulunan **MangaCeviri** klasörü oluşur.
+2. GitHub hesabınızda **New repository** seçin. Adı `MangaCeviri`, açıklaması “Yerel OCR ve çoklu çeviri motoru destekli manga çeviri eklentisi” olabilir. İnsanların katkı verebilmesi için **Public** seçin.
 3. Bu pakette zaten README, lisans ve gitignore bulunduğundan yeni depo oluştururken bunları ayrıca oluşturmayın.
-4. Boş depoda **uploading an existing file** / **Add file → Upload files** seçin. Çıkartılan MangaFlow klasörünün **içeriğini** yükleyin; ZIP'i tek dosya olarak yüklemeyin. `.github`, `.gitignore` ve `.gitattributes` dahil olsun.
+4. Boş depoda **uploading an existing file** / **Add file → Upload files** seçin. Çıkartılan MangaCeviri klasörünün **içeriğini** yükleyin; ZIP'i tek dosya olarak yüklemeyin. `.github`, `.gitignore` ve `.gitattributes` dahil olsun.
 5. Değişiklik açıklamasını yazıp kendi hesabınızdan commit edin. Hesap açma veya şart kabulü işlemlerini kendiniz tamamlayın.
 6. **Actions** sekmesindeki temel test sonuçlarını kontrol edin. Bu hazırlık sırasında hesabınıza yükleme veya uzaktan iş akışı çalıştırması yapılmadı.
 
@@ -21,7 +21,7 @@ Git kurulu ve GitHub kimlik doğrulamanız hazırsa, ZIP'ten çıkarttığınız
 git init -b main
 git add .
 git commit -m "Initial open-source release"
-git remote add origin https://github.com/KULLANICI_ADINIZ/MangaFlow.git
+git remote add origin https://github.com/KULLANICI_ADINIZ/MangaCeviri.git
 git push -u origin main
 ```
 
@@ -38,7 +38,7 @@ npm run verify
 npm run build
 ```
 
-Oluşan `dist/MangaFlow-0.4.0.zip` ve `.sha256` dosyasını **Releases** sayfasına sürüm eki olarak kendiniz yükleyebilirsiniz. Elle yüklemezseniz “Sürüm paketi” iş akışı, sürüm yayınlanınca ikisini etiketteki koddan derleyip ekler. Model/WASM dosyalarını commit etmeyin. Release paketinde lisans/atıflar korunur. Kaynak ZIP'i ile hazır eklenti ZIP'ini farklı adlandırın.
+Oluşan `dist/MangaCeviri-0.5.1.zip` ve `.sha256` dosyasını **Releases** sayfasına sürüm eki olarak kendiniz yükleyebilirsiniz. Elle yüklemezseniz “Sürüm paketi” iş akışı, sürüm yayınlanınca ikisini etiketteki koddan derleyip ekler. Model/WASM dosyalarını commit etmeyin. Release paketinde lisans/atıflar korunur. Kaynak ZIP'i ile hazır eklenti ZIP'ini farklı adlandırın.
 
 ## Katkı almayı kolaylaştırma
 
