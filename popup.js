@@ -316,6 +316,7 @@ async function toggleGemma(on,mode='ollama'){if(gemmaBusy)return;gemmaBusy=true;
  finally{gemmaBusy=false;box.disabled=false;$('translationMode').disabled=false;renderTranslationSettings(await loadSettings());}}
 // Ollama kapatılınca yalnızca Ollama modu OPUS'a döner; Chrome/OPUS seçimi korunur.
 const CLAUDE_KEY='mangaflow.claudeKey',CLAUDE_ORIGIN='https://api.anthropic.com/*';
+const CLAUDE_KEY_VERIFIED='mangaflow.claudeKeyVerified';
 async function renderClaudeKey(){const key=(await chrome.storage.local.get(CLAUDE_KEY))[CLAUDE_KEY];$('claudeKey').value='';$('claudeKey').placeholder=key?'Kayıtlı: sk-ant-…'+key.slice(-4):'sk-ant-...';$('removeClaude').disabled=!key;return key;}
 let probeRevision=0, probing=false;
 function cancelProbe() { if (probing) probeRevision++; }
@@ -343,7 +344,7 @@ async function saveClaude(){
       if(!current()||live[ENABLED_KEY]===false||live[CLAUDE_KEY]!==before[CLAUDE_KEY]||
           JSON.stringify(live[KEY])!==JSON.stringify(before[KEY]))return;
       const next=sanitizeSettings({...live[KEY],translationMode:'claude',ollamaEnabled:false,claudeModel:r.result.model});
-      await chrome.storage.local.set({[CLAUDE_KEY]:typed||before[CLAUDE_KEY],[KEY]:next});
+      await chrome.storage.local.set({[CLAUDE_KEY]:typed||before[CLAUDE_KEY],[CLAUDE_KEY_VERIFIED]:Date.now(),[KEY]:next});
       return next;
     });
     settingsWrite=save.catch(()=>{});

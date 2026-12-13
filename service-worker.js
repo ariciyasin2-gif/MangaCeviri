@@ -238,24 +238,70 @@ const result=m.type==='ollamaProbe'||m.operation==='describe'?await ollamaClient
 
 // İsteğe bağlı Claude API çevirisi: anahtar yalnızca burada okunur; içerik betiği yalnızca metin ve balon kırpıntılarını gönderir.
 const claudeClient=new ClaudeClient(),claudeJobs=new Map();
-async function claudeSetup(probeKey,probeModel){const raw=(await chrome.storage.local.get(['mangaflow.settings',CLAUDE_KEY])),key=probeKey||raw[CLAUDE_KEY],o=globalThis.MangaFlowTranslation.options(raw['mangaflow.settings']||{});
-  if(!key)throw Error('Bu eklenti kopyasında Claude API anahtarı kayıtlı değil. API anahtarını girip Kaydet ve sına düğmesine basın.');if(!await chrome.permissions.contains({origins:['https://api.anthropic.com/*']}))throw Error('Claude API için erişim izni verilmedi. Kaydet ve sına düğmesiyle izin verin.');return {key,model:probeModel||o.claudeModel,...globalThis.MangaFlowTranslation.memoryOptions(raw["mangaflow.settings"])};}
-chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&changes['mangaflow.settings']){const old=changes['mangaflow.settings'].oldValue||{},next=changes['mangaflow.settings'].newValue||{};if(old.translationMode!==next.translationMode||old.claudeModel!==next.claudeModel)for(const job of claudeJobs.values())job.abort(Error('Çeviri motoru değişti.'));}});
-chrome.runtime.onMessage.addListener((m,s,reply)=>{
-if(!['claudeStatus','claudeTranslate','claudeProbe','claudeCancel'].includes(m.type))return false;
-if(s.id!==chrome.runtime.id){reply({ok:false,error:'Yetkisiz istek'});return false;}
-if(m.type==='claudeCancel'){claudeJobs.get(m.requestId)?.abort();reply({ok:true});return false;}
-(async()=>{const power=await requireEnabled();if(m.type==='claudeStatus'){try{const stored=(await chrome.storage.local.get('mangaflow.settings'))['mangaflow.settings']||{};if(globalThis.MangaFlowTranslation.options(stored).translationMode!=='claude')throw Error('Claude modu etkin değil.');const {model}=await claudeSetup();return {ok:true,result:{ready:true,engine:engineFor(model)}};}catch(e){return {ok:true,result:{ready:false,reason:e.message}};}}
-  const isPopup=s.url?.split(/[?#]/)[0]===chrome.runtime.getURL('popup/popup.html');
-  if(m.type==='claudeProbe'&&!isPopup)throw Error('Claude anahtarı yalnızca eklenti penceresinden sınanabilir.');
-  const raw=(await chrome.storage.local.get('mangaflow.settings'))['mangaflow.settings']||{};
-  if(m.type==='claudeTranslate'&&globalThis.MangaFlowTranslation.options(raw).translationMode!=='claude')throw Error('Claude modu artık etkin değil.');
-  const {key,model,chapterMemory,memoryDepth}=await claudeSetup(m.type==='claudeProbe'?m.key:undefined,m.type==='claudeProbe'?m.model:undefined),controller=new AbortController(),id=m.requestId||crypto.randomUUID();claudeJobs.set(id,controller);
-  const signal=AbortSignal.any([power,controller.signal]);
-  try{signal.throwIfAborted();if(m.type==='claudeProbe')return {ok:true,result:{model,sample:await claudeClient.probe(key,model,signal)}};
-    if(!s.tab || !await isReader(s.origin))throw Error('Okuma sitesi etkin değil.');
-    if(m.expected&&m.expected.model!==model)throw Error('Claude modeli değişti; görsel yeniden çevrilecek.');
-    const latest=(await chrome.storage.local.get('mangaflow.settings'))['mangaflow.settings']||{};if(globalThis.MangaFlowTranslation.options(latest).translationMode!=='claude'||globalThis.MangaFlowTranslation.options(latest).claudeModel!==model)throw Error('Claude ayarı değişti; işlem iptal edildi.');
-    if(m.request.previous?.length && (!chapterMemory || m.request.previous.length > memoryDepth))throw Error('Bölüm hafızası ayarı değişti. Sayfayı yenileyin.');
-    return {ok:true,result:await claudeClient.translate(key,model,m.request,m.crops||{},signal)};}finally{claudeJobs.delete(id);}
-})().then(reply).catch(e=>reply({ok:false,error:e.message||String(e)}));return true;});
+const CLAUDE_SETTINGS = 'mangaflow.settings';
+const claudeContract = globalThis.MangaFlowTranslation;
+class ClaudeSetupError extends Error {}
+
+async function claudeSetup(probeKey, probeModel, probe = false) {
+  const stored = await chrome.storage.local.get([CLAUDE_SETTINGS,CLAUDE_KEY]);
+  const raw = stored[CLAUDE_SETTINGS] || {};
+  const {translationMode,claudeModel} = claudeContract.options(raw);
+  if (!probe && translationMode !== 'claude') throw Error('Claude modu etkin değil.');
+  const key = probeKey || stored[CLAUDE_KEY];
+  if (!key) throw new ClaudeSetupError('Bu eklenti kopyasında Claude API anahtarı kayıtlı değil. API anahtarını girip Kaydet ve sına düğmesine basın.');
+  if (!await chrome.permissions.contains({origins:['https://api.anthropic.com/*']}))
+    throw new ClaudeSetupError('Claude API için erişim izni verilmedi. Kaydet ve sına düğmesiyle izin verin.');
+  return {key, model:probeModel||claudeModel};
+}
+
+chrome.storage.onChanged.addListener((changes,area) => {
+  const change=area==='local' && changes[CLAUDE_SETTINGS];
+  if (!change) return;
+  let sameEngine;
+  try {
+    const old=claudeContract.options(change.oldValue), next=claudeContract.options(change.newValue);
+    sameEngine=old.translationMode===next.translationMode && old.claudeModel===next.claudeModel;
+  } catch {}
+  if (!sameEngine) for (const job of claudeJobs.values()) job.abort(Error('Çeviri motoru değişti.'));
+});
+
+chrome.runtime.onMessage.addListener((m,s,reply) => {
+  if (!['claudeStatus','claudeTranslate','claudeProbe','claudeCancel'].includes(m.type)) return false;
+  if (s.id!==chrome.runtime.id) { reply({ok:false,error:'Yetkisiz istek'}); return false; }
+  if (m.type==='claudeCancel') { claudeJobs.get(m.requestId)?.abort(); reply({ok:true}); return false; }
+  const probe=m.type==='claudeProbe', status=m.type==='claudeStatus';
+  const controller=new AbortController(), id=m.requestId||crypto.randomUUID();
+  if (!status) claudeJobs.set(id,controller);
+  let usedKey;
+  (async () => {
+    const power=await requireEnabled();
+    const signal=AbortSignal.any([power,controller.signal]);
+    if (probe && s.url?.split(/[?#]/)[0]!==chrome.runtime.getURL('popup/popup.html'))
+      throw Error('Claude anahtarı yalnızca eklenti penceresinden sınanabilir.');
+    if (!probe && !status && (!s.tab || !await isReader(s.origin))) throw Error('Okuma sitesi etkin değil.');
+    const {key,model}=await claudeSetup(probe ? m.key : undefined,probe ? m.model : undefined,probe);
+    signal.throwIfAborted();
+    if (status) return {ok:true,result:{ready:true,engine:engineFor(model)}};
+    if (probe) return {ok:true,result:{model,sample:await claudeClient.probe(key,model,signal)}};
+    if (m.expected && m.expected.model!==model) throw Error('Claude modeli değişti; görsel yeniden çevrilecek.');
+    const latest=(await chrome.storage.local.get(CLAUDE_SETTINGS))[CLAUDE_SETTINGS] || {};
+    const latestOptions=claudeContract.options(latest), memory=claudeContract.memoryOptions(latest);
+    if (latestOptions.translationMode!=='claude' || latestOptions.claudeModel!==model)
+      throw Error('Claude ayarı değişti; işlem iptal edildi.');
+    if (m.memory && (m.memory.chapterMemory!==memory.chapterMemory || m.memory.memoryDepth!==memory.memoryDepth))
+      return {ok:false,code:'memoryChanged',memory};
+    const request={...m.request,previous:memory.chapterMemory ? claudeContract.dialogue(m.request.previous,memory.memoryDepth) : undefined};
+    signal.throwIfAborted();
+    usedKey=key;
+    return {ok:true,result:await claudeClient.translate(key,model,request,m.crops||{},signal)};
+  })().then(reply).catch(async e => {
+    const error=e.message||String(e);
+    const code=e instanceof ClaudeSetupError || e.status===401 || e.status===403 ? 'credential' : undefined;
+    if (status) reply({ok:true,result:{ready:false,reason:error,code}});
+    else {
+      const stale=code && usedKey && (await chrome.storage.local.get(CLAUDE_KEY).catch(()=>({})))[CLAUDE_KEY]!==usedKey;
+      reply({ok:false,error,code,stale:!!stale});
+    }
+  }).finally(() => { if (claudeJobs.get(id)===controller) claudeJobs.delete(id); });
+  return true;
+});

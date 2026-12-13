@@ -1,4 +1,15 @@
-# MangaFlow 0.5.0-rc.6
+# MangaFlow 0.5.0-rc.7
+
+## 13 Aralık 2026 (akşam)
+
+- Bölüm hafızası bağlamı değişince yalnızca eksik balonlar Claude'a yeniden gönderilir. Tamamlanan gruplar tekrar ücretlendirilmez.
+- Sunucuya ulaşmış bir Claude isteği kaydırma veya görselin sayfadan kaldırılması nedeniyle iptal edilmez. Sonraki paketler görsel yeniden görünene kadar bekler.
+- Geçerli bir API anahtarı kaydedilince yalnızca anahtar hatası nedeniyle bekleyen görseller yeniden sıraya girer. Eski anahtarla başlamış isteğin geç gelen hatası yeni anahtarı engellemez.
+- Aynı adres ve boyutla yeniden yüklenen görselin içeriği bayt özetiyle karşılaştırılır. İçerik değiştiyse eski kutular kaldırılır ve görsel yeniden okunur.
+- OCR okunabilir metin bulamazsa görsel tamamlandı sayılmaz ve çeviriye gönderilmez. Önbellekteki eski boş sonuçlar da yeniden okunur.
+- Hafıza derinliği veya açma/kapatma değişikliği bir sonraki Claude isteğine hemen yansır. Servis çalışanı eski ayarla gelen isteği reddeder.
+
+## 13 Aralık 2026 (sabah, rc.6)
 
 ## 13 Aralık 2026
 

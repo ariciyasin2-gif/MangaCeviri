@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const ENABLED = 'mangaflow.enabled';
+const SETTINGS = 'mangaflow.settings';
 const LOCAL_SITE = 'http://127.0.0.1/*';
 const source = path.resolve(__dirname, '..');
 
@@ -26,6 +27,8 @@ function makeImage(pathname) {
 // exercises the real popup, service worker, tab scripts, storage and overlays.
 const fakeOffscreen = `
 const pendingImage = 'data:image/png;base64,${makeImage('/pending.png').toString('base64')}';
+const multiBatchImages = new Set(${JSON.stringify(['/comics/scroll/chapter/1.png','/comics/mix/chapter/1.png']
+  .map(name=>'data:image/png;base64,'+makeImage(name).toString('base64')))});
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (message.target !== 'engine') return false;
   const contract = globalThis.MangaFlowTranslation;
@@ -34,9 +37,13 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       void chrome.runtime.sendMessage({type: 'fixtureOcrStarted'}).catch(() => {});
       return true;
     }
-    reply({ok: true, result: {width: 800, height: 600, lines: [
+    const lines=multiBatchImages.has(message.data) ? Array.from({length:34},(_,i)=>({
+      text:'HELLO, MY FRIEND!', confidence:98,
+      box:{x:15+(i%5)*150,y:20+Math.floor(i/5)*80,w:130,h:14}
+    })) : [
       {text: 'HELLO, MY FRIEND!', confidence: 98, box: {x: 80, y: 80, w: 340, h: 44}}
-    ]}});
+    ];
+    reply({ok: true, result: {width: 800, height: 600, lines}});
     return false;
   }
   if (message.op === 'translate') {
@@ -66,8 +73,24 @@ async function prepareExtension(directory) {
   await fs.writeFile(worker,workerCode.replace('new ClaudeClient()',`new ClaudeClient(async (_,opts)=>{
     const body=JSON.parse(opts.body), input=JSON.parse(body.messages[0].content[0].text);
     (globalThis.fixtureCalls??=[]).push(input);
+    if(globalThis.fixtureHold){
+      globalThis.fixtureHold=false;
+      await new Promise((resolve,reject)=>{
+        const abort=()=>{globalThis.fixtureAborted=true;reject(opts.signal.reason);};
+        opts.signal.addEventListener('abort',abort,{once:true});
+        globalThis.fixtureRelease=()=>{
+          opts.signal.removeEventListener('abort',abort);
+          delete globalThis.fixtureRelease;
+          resolve();
+        };
+      });
+    }
+    if(opts.headers['x-api-key']==='fixture-invalid')
+      return Response.json({type:'error',error:{type:'authentication_error',message:'fixture invalid'}},{status:401});
     if(globalThis.fixtureFail)return Response.json({type:'error',error:{type:'api_error',message:'fixture failure'}},{status:500});
-    const translations=input.balloons.map(b=>({id:b.id,text:'Merhaba dostum!'}));
+    const omitFirst=globalThis.fixtureOmitFirst;
+    globalThis.fixtureOmitFirst=false;
+    const translations=input.balloons.slice(omitFirst ? 1 : 0).map(b=>({id:b.id,text:'Merhaba dostum!'}));
     return Response.json({content:[{type:'text',text:JSON.stringify({translations})}]});
   })`));
   manifest.content_scripts = [];
@@ -277,6 +300,189 @@ async function main() {
     assert.equal(await count(), before + 1, 'Başarısız Claude isteği kendiliğinden yeniden gönderildi.');
     assert.ok((await sendOther({type:'getStatus'})).status.warnings.some(w=>/Claude çevirisi tamamlanamadı/.test(w)));
     console.log('PASS Başarısız Claude isteği otomatik olarak yeniden gönderilmez.');
+
+    await worker.evaluate(()=>{ globalThis.fixtureFail=false; });
+    const channel = async page => {
+      const id=await worker.evaluate(async url=>(await chrome.tabs.query({})).find(tab=>tab.url===url).id,page.url());
+      return message=>worker.evaluate(({id,message})=>chrome.tabs.sendMessage(id,message),{id,message});
+    };
+    const waitFor = async (page, predicate) => {
+      for (let i=0;i<150;i++) {
+        if (await predicate()) return;
+        await page.waitForTimeout(100);
+      }
+      throw Error('Beklenen test durumu oluşmadı.');
+    };
+    const setSettings = patch => worker.evaluate(async ({key,patch})=>{
+      const stored=await chrome.storage.local.get(key);
+      await chrome.storage.local.set({[key]:{...stored[key],...patch}});
+    },{key:SETTINGS,patch});
+    const setKey = key => worker.evaluate(key=>chrome.storage.local.set({
+      'mangaflow.claudeKey':key,
+      ...(key==='fixture-valid' ? {'mangaflow.claudeKeyVerified':crypto.randomUUID()} : {})
+    }),key);
+    const holdNext = () => worker.evaluate(()=>{globalThis.fixtureHold=true;globalThis.fixtureAborted=false;});
+    const waitForHold = page => waitFor(page,()=>worker.evaluate(()=>!!globalThis.fixtureRelease));
+    const releaseHeld = () => worker.evaluate(()=>globalThis.fixtureRelease());
+    const showImage = (page, name) => page.evaluate(name=>{
+      const img=new Image(800,600);
+      img.src='/'+name+'.png';
+      document.body.append(img);
+      img.scrollIntoView();
+    },name);
+
+    const paused=await openTab('/comics/paused/chapter/1');
+    await expectTranslation(paused);
+    const sendPaused=await channel(paused);
+    assert.ok((await sendPaused({type:'clearCache'})).ok);
+
+    await worker.evaluate(()=>chrome.storage.local.remove('mangaflow.claudeKey'));
+    const missing=await openTab('/comics/missing-key/chapter/1');
+    const sendMissing=await channel(missing);
+    await waitFor(missing,async()=>{try{return (await sendMissing({type:'getStatus'})).status.failed===1;}catch{return false;}});
+    before=await count();
+    await setKey('fixture-valid');
+    await expectTranslation(missing);
+    assert.equal(await count(),before+1);
+    const stillPaused=(await sendPaused({type:'getStatus'})).status;
+    assert.equal(stillPaused.done,0);
+    assert.ok(stillPaused.warnings.some(w=>w.includes('Önbellek temizlendi')));
+    assert.equal((await sendOther({type:'getStatus'})).status.failed,1);
+    await missing.close();
+
+    await setKey('fixture-invalid');
+    const invalid=await openTab('/comics/invalid-key/chapter/1');
+    const sendInvalid=await channel(invalid);
+    await waitFor(invalid,async()=>{try{return (await sendInvalid({type:'getStatus'})).status.failed===1;}catch{return false;}});
+    assert.ok((await sendInvalid({type:'getStatus'})).status.warnings.some(w=>w.includes('anahtarı geçersiz')));
+    await setKey('fixture-valid');
+    await expectTranslation(invalid);
+    await invalid.close();
+
+    await setKey('fixture-invalid');
+    await holdNext();
+    const stale=await openTab('/comics/stale-key/chapter/1');
+    await waitForHold(stale);
+    before=await count();
+    await setKey('fixture-valid');
+    await releaseHeld();
+    await expectTranslation(stale);
+    assert.equal(await count(),before+1);
+    await stale.close();
+    console.log('PASS Doğrulanan anahtar eksik ve eski geçersiz anahtar engellerini kaldırır. Diğer hata ve önbellek beklemeleri korunur.');
+
+    await holdNext();
+    before=await count();
+    const scroll=await openTab('/comics/scroll/chapter/1');
+    const sendScroll=await channel(scroll);
+    await waitForHold(scroll);
+    assert.equal((await calls()).at(-1).balloons.length,32);
+    const source=await scroll.locator('img').getAttribute('src');
+    await scroll.evaluate(()=>{
+      const spacer=document.createElement('div');
+      spacer.style.height='10000px';
+      document.body.append(spacer);
+      window.scrollTo(0,10000);
+    });
+    await scroll.waitForTimeout(350);
+    assert.equal(await worker.evaluate(()=>globalThis.fixtureAborted),false);
+    await scroll.locator('img').evaluate(img=>img.remove());
+    await waitFor(scroll,async()=>(await sendScroll({type:'getStatus'})).status.total===0);
+    assert.equal(await worker.evaluate(()=>globalThis.fixtureAborted),false);
+    await releaseHeld();
+    await waitFor(scroll,async()=>(await sendScroll({type:'getStatus'})).status.running===0);
+    assert.equal(await count(),before+1,'Ekrandan çıkan görsel sonraki paketi başlattı.');
+    await scroll.evaluate(src=>{
+      const img=new Image(800,600);
+      img.src=src;
+      document.body.prepend(img);
+      img.scrollIntoView();
+    },source);
+    await waitFor(scroll,async()=>(await sendScroll({type:'getStatus'})).status.done===1);
+    assert.deepEqual((await calls()).slice(before).map(call=>call.balloons.length),[32,2],
+      'Sanal okuyucuda görsel dönünce yalnız gönderilmemiş paket işlenmeliydi.');
+    await scroll.close();
+    console.log('PASS Kaydırma ve DOM kaldırma başlamış Claude isteğini iptal etmez. Sonraki paket görsel geri dönene kadar bekler.');
+
+    await worker.evaluate(()=>{globalThis.fixtureOmitFirst=true;});
+    before=await count();
+    const mixed=await openTab('/comics/mix/chapter/1');
+    const sendMixed=await channel(mixed);
+    await waitFor(mixed,async()=>{try{return (await sendMixed({type:'getStatus'})).status.partial===1;}catch{return false;}});
+    const mixedSource=await mixed.locator('img').getAttribute('src');
+    const missingBalloon=(await calls())[before].balloons[0].id;
+    assert.deepEqual((await calls()).slice(before).map(call=>call.balloons.length),[32,2]);
+    await setKey('fixture-valid');
+    await mixed.waitForTimeout(350);
+    assert.equal((await sendMixed({type:'getStatus'})).status.partial,1);
+    assert.equal(await count(),before+2);
+    await mixed.evaluate(()=>{
+      const img=new Image(800,600);
+      img.src='/mixed-context.png';
+      document.body.prepend(img);
+      img.scrollIntoView();
+    });
+    await waitFor(mixed,async()=>(await sendMixed({type:'getStatus'})).status.done===1);
+    before=await count();
+    assert.ok((await sendMixed({type:'translateNow'})).ok);
+    await waitFor(mixed,async()=>(await sendMixed({type:'getStatus'})).status.done===2);
+    const retry=(await calls()).slice(before);
+    assert.equal(retry.length,1);
+    assert.deepEqual(retry[0].balloons.map(b=>b.id),[missingBalloon]);
+    assert.equal(retry[0].previous_dialogue.length,1);
+    await mixed.locator('img').last().evaluate(img=>img.remove());
+    await waitFor(mixed,async()=>(await sendMixed({type:'getStatus'})).status.total===1);
+    await mixed.evaluate(src=>{
+      const img=new Image(800,600);
+      img.src=src;
+      document.body.append(img);
+      img.scrollIntoView();
+    },mixedSource);
+    await waitFor(mixed,async()=>(await sendMixed({type:'getStatus'})).status.done===2);
+    assert.equal(await count(),before+1);
+    await mixed.close();
+    console.log('PASS Anahtar sınaması kısmi beklemeyi kaldırmaz. Elle tamamlanan karışık bağlamlı görsel DOM dönüşünde yeniden ücretlenmez.');
+
+    await setSettings({chapterMemory:true,memoryDepth:12});
+    const memoryPage=await openTab('/comics/live-memory/chapter/1');
+    await expectTranslation(memoryPage);
+    const sendMemory=await channel(memoryPage);
+    const waitDone = done => waitFor(memoryPage,async()=>(await sendMemory({type:'getStatus'})).status.done===done);
+    for (let i=2;i<=5;i++) {
+      await showImage(memoryPage,'memory-page-'+i);
+      await waitDone(i);
+    }
+    assert.equal((await calls()).at(-1).previous_dialogue.length,4);
+    before=await count();
+    await setSettings({memoryDepth:3});
+    await waitFor(memoryPage,async()=>(await sendMemory({type:'getStatus'})).status.settings.memoryDepth===3);
+    assert.equal(await count(),before);
+    await showImage(memoryPage,'memory-depth-three');
+    await waitDone(6);
+    assert.equal((await calls()).at(-1).previous_dialogue.length,3);
+
+    await holdNext();
+    await showImage(memoryPage,'memory-old-job');
+    await waitForHold(memoryPage);
+    before=await count();
+    await setSettings({chapterMemory:false});
+    await waitFor(memoryPage,async()=>!(await sendMemory({type:'getStatus'})).status.settings.chapterMemory);
+    await releaseHeld();
+    await waitDone(7);
+    assert.equal(await count(),before);
+    await showImage(memoryPage,'memory-off');
+    await waitDone(8);
+    assert.equal((await calls()).at(-1).previous_dialogue,undefined);
+
+    await setSettings({chapterMemory:true});
+    await waitFor(memoryPage,async()=>(await sendMemory({type:'getStatus'})).status.settings.chapterMemory);
+    await showImage(memoryPage,'memory-on');
+    await waitDone(9);
+    assert.equal((await calls()).at(-1).previous_dialogue,undefined);
+    await showImage(memoryPage,'memory-next');
+    await waitDone(10);
+    assert.equal((await calls()).at(-1).previous_dialogue.length,1);
+    console.log('PASS Derinlik ve açma/kapatma sonraki Claude isteğine yansır. Eski iş yeniden ücretlenmez veya önceki bölümü geri getirmez.');
   } finally {
     try {
       await browser?.close();

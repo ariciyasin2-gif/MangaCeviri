@@ -65,11 +65,14 @@ test('RAM bütçesi ve kısa durum satırları, gürültüyle birlikte sınanır
   const grouped=groupLines(['HP: 950/1000','GO!','NNN','1234'].map((text,i)=>({text,confidence:61,box:{x:5,y:i*100,w:140,h:25}})));
   assert.deepEqual([...grouped.map(b=>b.text)],['HP: 950/1000','GO!']);
 });
+// OCR testleri için geçerli tek balonluk örnek: boş OCR artık başarı sayılmaz.
+const ocrLines=[{text:'WAIT HERE!',confidence:90,box:{x:20,y:20,w:200,h:30}}];
+const ocrTranslator={describe:async()=>({engine,warnings:[]}),translate:async r=>({engine,translations:r.balloons.map(()=>'Burada bekle!')})};
 test('Değişmeyen resim ikinci kez indirilmez, değişen piksel izi eski çeviriyi kullanmaz',async()=>{
   let pixel=1,downloads=0,reads=0;
   ctx.OffscreenCanvas=class { getContext(){return {drawImage(){},getImageData(){return {data:new Uint8Array([pixel])};}};} };
   const c=new Cache(crypto.randomUUID());
-  const p=new Pipeline({cache:c,ocr:{version:'t',recognize:async()=>{reads++;return {width:600,height:800,lines:[]};}},settings:{}});
+  const p=new Pipeline({cache:c,ocr:{version:'t',recognize:async()=>{reads++;return {width:600,height:800,lines:ocrLines};}},translator:ocrTranslator,settings:{glossary:{}}});
   p.download=async()=>{downloads++;return 'data:';};
   try{
     for (const n of [1,1,2]) {
@@ -106,11 +109,74 @@ test('Kısa oturumlar arasında kalıcı önbellek sınırı aşılmaz',async()=
 test('Claude aynı adres ve boyuttaki farklı görüntüde eski OCR kutularını kullanmaz',async()=>{
   let reads=0;
   const c=new Cache(crypto.randomUUID());
-  const p=new Pipeline({cache:c,ocr:{version:'t',recognize:async()=>{reads++;return {width:600,height:800,lines:[]};}},settings:{translationMode:'claude'}});
+  const p=new Pipeline({cache:c,ocr:{version:'t',recognize:async()=>{reads++;return {width:600,height:800,lines:ocrLines};}},translator:ocrTranslator,settings:{translationMode:'claude',glossary:{}}});
   for (const data of ['AA','AA','BB']) {
     p.download=async()=>data;
     await p.process({...page},new AbortController().signal);
   }
+  assert.equal(reads,2);
+  await c.close();
+});
+
+test('Claude bağlamı değiştiğinde tamamlanan grupları yeniden göndermez veya karışık sonucu tam önbelleğe yazmaz',async()=>{
+  const cache=new Cache(crypto.randomUUID()),calls=[];
+  const claude={id:'claude',model:'fixture',version:'1'};
+  const p=new Pipeline({
+    cache, prepared:new WeakMap([[page,bubbles.slice(0,34)]]),
+    settings:{translationMode:'claude',chapterMemory:true,memoryDepth:6,glossary:{}},
+    translator:{
+      describe:async()=>({engine:claude,warnings:[]}),
+      translate:async request=>{
+        calls.push({ids:Array.from(request.balloons,b=>b.id),previous:request.previous?.[0]?.tr});
+        return {engine:claude,translations:request.balloons.map(b=>calls.length===1 && b.id==='b1' ? null : 'Burada bekle!')};
+      }
+    }
+  });
+  const run=tr=>p.process(page,new AbortController().signal,null,()=>true,page,async()=>[{en:'I can go now.',tr}]);
+  try {
+    const first=await run('Artık gidebilirim.');
+    assert.equal(first[1].tr,null);
+    assert.deepEqual(calls.map(call=>call.ids.length),[32,2]);
+
+    const recovered=await run('Hemen gidiyorum.');
+    assert.ok(recovered.every(b=>b.tr==='Burada bekle!'));
+    assert.deepEqual(calls[2].ids,['b1']);
+
+    await run('Hemen gidiyorum.');
+    assert.deepEqual(calls.slice(3).map(call=>call.ids.length),[32]);
+    assert.equal(calls[3].previous,'Hemen gidiyorum.');
+    await run('Hemen gidiyorum.');
+    assert.equal(calls.length,4);
+    await run('Az sonra gidiyorum.');
+    assert.equal(calls.length,5,'Yalnızca bağlamı aynı olan tam yanıt yeniden kullanılabilir.');
+  } finally {
+    await cache.close();
+  }
+});
+test('Yerel mod: okunamayan görselde aynı adres ve boyut, değişen bayt eski OCR kutularını kullanmaz',async()=>{
+  for (const translationMode of ['opus','hybrid','ollama','chrome']) {
+    let reads=0,downloads=0;
+    const c=new Cache(crypto.randomUUID());
+    const p=new Pipeline({cache:c,ocr:{version:'t',recognize:async()=>{reads++;return {width:600,height:800,lines:ocrLines};}},translator:ocrTranslator,settings:{translationMode,glossary:{}}});
+    for (const data of ['AA','AA','BB','AA']) {
+      p.download=async()=>{downloads++;return data;};
+      await p.process({...page},new AbortController().signal);
+    }
+    assert.equal(reads,2,translationMode+': değişen bayt yeniden okunmadı ya da aynı bayt yeniden okundu');
+    assert.equal(downloads,4,translationMode+': işlem başına tek indirme beklenir');
+    await c.close();
+  }
+});
+test('Sıfır OCR grubu PermanentError verir, hazır boş sonuç yeniden OCR\'a düşer',async()=>{
+  let reads=0,lines=[];
+  const c=new Cache(crypto.randomUUID()),img={...page},prepared=new WeakMap([[img,[]]]);
+  const p=new Pipeline({cache:c,prepared,ocr:{version:'t',recognize:async()=>{reads++;return {width:600,height:800,lines};}},translator:ocrTranslator,settings:{translationMode:'opus',glossary:{}}});
+  p.download=async()=>'ZZ';
+  await assert.rejects(p.process(img,new AbortController().signal),e=>e.name==='PermanentError'&&e.code==='no-text');
+  assert.equal(reads,1);
+  assert.equal(prepared.has(img),false);
+  lines=ocrLines;
+  assert.equal((await p.process(img,new AbortController().signal))[0].tr,'Burada bekle!');
   assert.equal(reads,2);
   await c.close();
 });

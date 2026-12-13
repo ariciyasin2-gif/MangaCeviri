@@ -4,6 +4,22 @@
   const {Cache, TaskQueue, PermanentError, Corrections} = globalThis.MangaFlowStore || {};
   const KEY = "mangaflow.settings";
   const ENABLED_KEY = "mangaflow.enabled";
+  const CLAUDE_KEY = "mangaflow.claudeKey";
+  const CLAUDE_KEY_VERIFIED = "mangaflow.claudeKeyVerified";
+  class ClaudeCredentialError extends Error {
+    constructor(message, revision, stale) {
+      super(message);
+      this.revision = revision;
+      this.stale = stale;
+    }
+  }
+  class ClaudeMemoryChanged extends Error {
+    constructor(memory) {
+      super('Bölüm hafızası ayarı değişti.');
+      this.memory = memory;
+    }
+  }
+  class ClaudeDeferred extends Error {}
   async function loadSettings() {
     const r = await chrome.storage.local.get(KEY);
     return sanitizeSettings(r[KEY]);
@@ -60,8 +76,11 @@
     async identify(options,signal){return options.translationMode==='opus'?{engine:Contract.OPUS,warnings:[]}:engine('describe',{options},signal);}
     async describe(signal){const options=engineOptions(this.settings);
       if(this.hybrid)return this.hybrid.describe(this.settings,signal);
-      if(this.settings.translationMode==='claude'){const r=await chrome.runtime.sendMessage({type:'claudeStatus'}).catch(e=>({ok:false,error:e.message}));if(signal)abortIfNeeded(signal);
-        if(r?.ok&&r.result.ready)return {engine:r.result.engine,warnings:[]};const reason=r?.result?.reason||r?.error||'Claude bağlantısı hazır değil.';if(!this.settings.allowOpusFallback)throw Error(reason);const d=await this.identify(options,signal);return {...d,warnings:[reason+' İzninizle OPUS-MT kullanıldı.',...(d.warnings||[])]};}
+      if(this.settings.translationMode==='claude'){const revision=this.credentialRevision?.(),r=await chrome.runtime.sendMessage({type:'claudeStatus'}).catch(e=>({ok:false,error:e.message}));if(signal)abortIfNeeded(signal);
+        if(r?.ok&&r.result.ready)return {engine:r.result.engine,warnings:[]};const reason=r?.result?.reason||r?.error||'Claude bağlantısı hazır değil.';
+        if(!this.settings.allowOpusFallback || (r?.result?.code==='credential' && revision!==this.credentialRevision?.()))
+          throw r?.result?.code==='credential' ? new ClaudeCredentialError(reason,revision) : Error(reason);
+        const d=await this.identify(options,signal);return {...d,warnings:[reason+' İzninizle OPUS-MT kullanıldı.',...(d.warnings||[])]};}
       if(this.settings.translationMode!=='chrome')return this.identify(options,signal);
       const status=await this.chromeStatus(signal);if(signal)abortIfNeeded(signal);this.where=status.where;
       if(status.state==='available')return {engine:this.chromeApi.engineInfo(),warnings:[]};
@@ -75,8 +94,19 @@
       catch(e){if(signal?.aborted)throw e;this.ready=null;const r=await engine('translate',{request,options},signal);return {...r,warnings:[...(r.warnings||[]),'Chrome yerleşik çeviri bu görselde başarısız oldu; OPUS-MT kullanıldı. '+(e.message||e)]};}}
     /** Claude API: metin ve balon kırpıntıları servis çalışanına gider (anahtar orada); hata olursa görsel OPUS-MT ile çevrilir. */
     async translateClaude(request,signal,expected,extra,options){const requestId=crypto.randomUUID(),cancel=()=>chrome.runtime.sendMessage({type:'claudeCancel',requestId}).catch(()=>{});signal?.addEventListener('abort',cancel,{once:true});
-      try{const r=await chrome.runtime.sendMessage({type:'claudeTranslate',request,crops:extra?.crops||{},expected,requestId});if(signal)abortIfNeeded(signal);if(!r?.ok)throw Error(r?.error||'Claude yanıt vermedi');return r.result;}
-      catch(e){if(signal?.aborted||!this.settings.allowOpusFallback)throw e;const r=await engine('translate',{request:{balloons:request.balloons,glossary:request.glossary},options},signal);return {...r,warnings:[...(r.warnings||[]),'Claude çevirisi bu görselde başarısız oldu; izninizle OPUS-MT kullanıldı. '+(e.message||e)]};}
+      const revision=this.credentialRevision?.();
+      try {
+        if(signal)abortIfNeeded(signal);
+        extra?.onStart?.();
+        const r=await chrome.runtime.sendMessage({type:'claudeTranslate',request,crops:extra?.crops||{},memory:extra?.memory,expected,requestId});
+        if(signal)abortIfNeeded(signal);
+        if(r?.ok)return r.result;
+        if(r?.code==='memoryChanged')throw new ClaudeMemoryChanged(r.memory);
+        const message=r?.error||'Claude yanıt vermedi';
+        throw r?.code==='credential' ? new ClaudeCredentialError(message,revision,r.stale) : Error(message);
+      }
+      catch(e){if(signal?.aborted||e instanceof ClaudeMemoryChanged||e instanceof ClaudeDeferred||!this.settings.allowOpusFallback||
+          (e instanceof ClaudeCredentialError && (e.stale || revision!==this.credentialRevision?.())))throw e;const r=await engine('translate',{request:{balloons:request.balloons,glossary:request.glossary},options},signal);return {...r,warnings:[...(r.warnings||[]),'Claude çevirisi bu görselde başarısız oldu; izninizle OPUS-MT kullanıldı. '+(e.message||e)]};}
       finally{signal?.removeEventListener('abort',cancel);}}
     /** Chrome çevirisi hazırsa 500 MB'lık OPUS modeli önceden yüklenmez. */
     async warmup(signal){if(this.settings.translationMode==='claude'){const r=await chrome.runtime.sendMessage({type:'claudeStatus'}).catch(()=>null);if(r?.ok&&r.result.ready)return 'claude';if(!this.settings.allowOpusFallback)throw Error(r?.result?.reason||r?.error||'Claude bağlantısı hazır değil.');}const status=await this.chromeStatus(signal);if(signal)abortIfNeeded(signal);if(status.state==='available'){try{if(status.where==='local')await this.local.create();return 'chrome';}catch{}}
@@ -172,13 +202,22 @@
         }
         return;
       }
-      // Bazı okuyucular (webtoons) geri kaydırmada src'yi aynı değerle yeniden atar ve 'load' tekrar tetiklenir: adres değişmediyse görsel aynıdır, kutular silinmez.
-      const onLoad=()=>{const st=this.states.get(img);if(st&&st.src===(img.currentSrc||img.src)&&st.key===imageKey(st.src,img.naturalWidth,img.naturalHeight))return;this.drop(img);this.consider(img);};img.addEventListener('load',onLoad);
+      const onLoad=()=>{
+        const state=this.states.get(img);
+        if (state && state.src===(img.currentSrc||img.src) &&
+            state.key===imageKey(state.src,img.naturalWidth,img.naturalHeight)) {
+          this.opts.onReload?.(img,state);
+          return;
+        }
+        this.drop(img);
+        this.consider(img);
+      };
+      img.addEventListener('load',onLoad);
       this.stopWaiting(img);
       const src = img.currentSrc || img.src;
       this.states.set(img, { onLoad, visible: false, near: false, prio: null, src,
         key: imageKey(src, img.naturalWidth, img.naturalHeight) });
-      this.opts.onTrack?.(this.states.get(img));
+      this.opts.onTrack?.(this.states.get(img),img);
       this.ioVisible?.observe(img);
       this.ioNear?.observe(img);
     }
@@ -191,6 +230,7 @@
     drop(img) {
       this.stopWaiting(img);
       const state=this.states.get(img);if(!state)return;img.removeEventListener("load",state.onLoad);this.states.delete(img);
+      state.reloadController?.abort();
       this.ioVisible?.unobserve(img);
       this.ioNear?.unobserve(img);
       this.opts.onRemove(img, state.key);
@@ -564,6 +604,20 @@
     const hash = new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
     return Array.from(hash,b=>b.toString(16).padStart(2,'0')).join('');
   }
+  async function imageContentKey(source,read) {
+    return source?.key || await digestOf(new TextEncoder().encode(await read()));
+  }
+  // En az bir balonda okunabilir metin yoksa OCR sonucu başarı sayılmaz (eski önbellekteki boş diziler dahil).
+  function usableBubbles(bubbles) {
+    return Array.isArray(bubbles) && bubbles.some(b => typeof b?.text === 'string' && b.text.trim());
+  }
+  // Kalıcı hata: otomatik yeniden OCR ya da ücretli çeviri yapılmaz; "Geçerli sayfayı çevir" ile elle yeniden denenir.
+  function noTextError() {
+    const error = new PermanentError('Bu görselde okunabilir yazı bulunamadı. Yeniden denemek için Geçerli sayfayı çevir düğmesini kullanın.');
+    error.code = 'no-text';
+    error.manualRetry = true;
+    return error;
+  }
   // Görünüm ve kırpma aynı bitmap'i kullanır. Sayfaya ait resim kapatılmaz.
   function pictureSource(loaded, read) {
     let bitmap;
@@ -653,7 +707,7 @@
   }
   // Kısmi sonuçlar yalnızca bu sekmede kalır. Tekrar denemede başarılı satırları
   // yeniden (özellikle ücretli sağlayıcıya) göndermeyiz.
-  async function translateProgressively({request,bubbles,translator,cache,expected,signal,onPartial,plan,expand=t=>t,extra,partials}){
+  async function translateProgressively({request,bubbles,translator,cache,expected,signal,onPartial,plan,expand=t=>t,extra,partials,priorTranslations}){
     const ranges=chunkRanges(request.balloons.length,plan),translations=new Array(request.balloons.length).fill(null);
     const warnings=[],engines=[];let metrics=null,cacheable=true;
     for(const [a,b] of ranges){abortIfNeeded(signal);
@@ -662,7 +716,7 @@
       const identity = await Contract.storageIdentity(expected,part);
       let r = ranges.length===1 ? null : await cache.get('tr',identity,expected.version);
       if (!r) {
-        const prior = partials?.get(identity);
+        const prior = priorTranslations ?? partials?.get(identity);
         const retry = prior ? part.balloons.filter((_,i)=>!prior[i]) : part.balloons;
         const active = prior ? Contract.normalizeRequest({...part, balloons:retry}) : part;
         const merge = fresh => {
@@ -707,9 +761,11 @@
     constructor(deps) {
       this.deps = deps;
       this.partials = new Map();
+      this.claudeProgress = new Map();
+      this.resumable = new Map();
     }
     /** İki görsele yayılmış cümle: ham parçalar tek cümle çevrilir (önbellekli), Türkçesi parçalara bölünür. */
-    async translateJoined(texts,signal,previous){const {translator,cache,settings}=this.deps;
+    async translateJoined(texts,signal,previous,memory,contextCurrent){const {translator,cache,settings}=this.deps;
       const request=Contract.normalizeRequest({balloons:[{id:'joined',text:Contract.prepareSource(Contract.joinSources(texts),settings.glossary)}],glossary:settings.glossary});
       const description=await translator.describe(signal);
       if(previous?.length) {
@@ -718,7 +774,7 @@
       }
       const identity=await Contract.storageIdentity(description.engine,request);let r=await cache.get('tr',identity,description.engine.version);
       if(signal)abortIfNeeded(signal);
-      if(!r){r=await translator.translate(request,signal,description.engine);if(signal)abortIfNeeded(signal);Contract.validate(r.translations,request);if(!r.skipCache)await cache.put('tr',await Contract.storageIdentity(r.engine,request),r,r.engine.version);}
+      if(!r){if(contextCurrent && !contextCurrent())throw new ClaudeMemoryChanged();r=await translator.translate(request,signal,description.engine,{memory});if(signal)abortIfNeeded(signal);Contract.validate(r.translations,request);if(!r.skipCache)await cache.put('tr',await Contract.storageIdentity(r.engine,request),r,r.engine.version);}
       return { parts:Contract.splitTranslation(r.translations[0],texts), engine:r.engine.id };}
     async download(url, signal) {
       let data;
@@ -752,20 +808,24 @@
       abortIfNeeded(signal);
       return data;
     }
-    async readImage(img, signal, timing, source, read, picture) {
+    async identifyImage(img, signal) {
+      const url=img.currentSrc||img.src;
+      const source=await imageSource(img,signal);
+      return imageContentKey(source,()=>this.download(url,signal));
+    }
+    async readImage(img, signal, timing, source, read, picture, imageState) {
       const {ocr, cache, settings} = this.deps;
       // Gruplama değişince sürüm artar; eski önbellekteki görseller bir kez yeniden gruplanır.
       const ocrCacheVersion = ocr.version + '-appearance3-rows1' + (settings.overlayFont || settings.matchTextStyle === false ? '-fixed' : '');
-      // Başka kökenden gelen görselin pikselleri okunamaz. İçerik anahtarı ilk okumada adres ve boyutla eşlenir;
-      // sonraki açılışlarda önbellekte sonucu olan görsel yeniden indirilmez.
-      const alias = settings.translationMode !== 'claude' && !source && img?.naturalWidth ? 'url:' + imageKey(img.currentSrc || img.src, img.naturalWidth, img.naturalHeight) : null;
-      const known = alias ? await cache.get("ocr", alias, ocrCacheVersion).catch(() => undefined) : undefined;
+      // Okunabilir görselde kimlik piksel izidir (indirme yok). Başka kökenden gelen (CORS) görselde kimlik her zaman
+      // indirilen baytların özetidir: adres+boyut takma adı kullanılmaz, aynı adreste baytı değişen görsel eski OCR'ı almaz.
+      // read() tek indirme yapar; aynı bayt OCR önbelleğini ve balon kimliklerini yeniden kullanır.
+      const key = await imageContentKey(source,read);
       abortIfNeeded(signal);
-      let bubbles = typeof known === 'string' ? await cache.get("ocr", known, ocrCacheVersion) : undefined;
-      const key = bubbles ? known : source?.key || await digestOf(new TextEncoder().encode(await read()));
-      abortIfNeeded(signal);
-      bubbles ??= await cache.get("ocr", key, ocrCacheVersion);
-      if (alias && known !== key) await cache.put("ocr", alias, key, ocrCacheVersion).catch(() => {});
+      imageState?.onContentKey?.(key);
+      let bubbles = await cache.get("ocr", key, ocrCacheVersion);
+      // Eski sürümün önbelleğe yazdığı boş sonuç başarı değildir; görsel yeniden okunur.
+      if (!usableBubbles(bubbles)) bubbles = undefined;
       timing.ocrCacheHit = !!bubbles;
       const ocrStart = performance.now();
       if (!bubbles) {
@@ -784,6 +844,11 @@
           text: g.text,
           confidence: g.confidence
         }));
+        // Kullanılabilir grup yoksa önbelleğe yazılmaz; çağıran kalıcı (elle yenilenebilir) hata verir.
+        if (!usableBubbles(bubbles)) {
+          timing.ocrMs = performance.now() - ocrStart;
+          return [];
+        }
         try {
           bubbles = await sampleBalloonAppearance(picture,bubbles,signal,settings);
         } catch {
@@ -796,7 +861,7 @@
       timing.ocrMs = performance.now() - ocrStart;
       return sortReadingOrder(bubbles,this.deps.rtl);
     }
-    async process(img,signal,onPartial,isVisible=()=>true,imageState=img,contextFor) {
+    async process(img,signal,onPartial,isVisible=()=>true,imageState=img,contextFor,paidJob) {
       abortIfNeeded(signal);
       const timing = {started:performance.now(),ocrMs:0,translationMs:0,ocrCacheHit:false,translationCacheHits:0};
       const {prepared} = this.deps;
@@ -804,21 +869,24 @@
         throw new PermanentError('Görsel bu cihazın güvenli bellek sınırını aşıyor.');
       const url = img.currentSrc || img.src;
       let data, bubbles = prepared?.get(imageState);
+      // Boş hazır sonuç kullanılmaz; normal OCR yoluna düşer (önbellek → gerekirse yeniden okuma).
+      if (bubbles && !usableBubbles(bubbles)) { prepared.delete(imageState); bubbles = undefined; }
       const read = () => data ??= this.download(url,signal);
       const loaded = bubbles ? null : await imageSource(img,signal);
       const picture = pictureSource(loaded,read);
       try {
         if (bubbles) timing.ocrCacheHit=true;
         else {
-          bubbles = await this.readImage(img,signal,timing,loaded,read,picture);
+          bubbles = await this.readImage(img,signal,timing,loaded,read,picture,imageState);
           abortIfNeeded(signal);
+          // Metin bulunamadı: tamamlandı sayılmaz, önbelleğe/hazır sonuca yazılmaz, çeviri isteği gönderilmez.
+          if (!usableBubbles(bubbles)) {
+            this.deps.onTiming?.({...timing,totalMs:performance.now()-timing.started});
+            throw noTextError();
+          }
           prepared?.set(imageState,bubbles);
         }
         if (this.deps.settings.translationMode !== 'claude') data=undefined;
-        if (!bubbles.length) {
-          this.deps.onTiming?.({...timing,totalMs:performance.now()-timing.started});
-          return [];
-        }
         const edits = await this.deps.corrections?.load(bubbles).catch(() => {
           this.deps.onWarning?.('Kayıtlı düzeltmeler okunamadı.');
           return new Map();
@@ -833,7 +901,7 @@
           return bubbles.map(saved);
         }
         const final = await this.translateGroups({bubbles,groups,timing,picture,signal,
-          onPartial:onPartial ? rows=>onPartial(rows.map(saved)) : null,isVisible,contextFor});
+          onPartial:onPartial ? rows=>onPartial(rows.map(saved)) : null,isVisible,contextFor,paidJob});
         const result = final.map(saved);
         abortIfNeeded(signal);
         this.deps.onResult?.(img,result);
@@ -843,7 +911,7 @@
         picture.close();
       }
     }
-    async translateGroups({bubbles,groups,timing,picture,signal,onPartial,isVisible,contextFor}) {
+    async translateGroups({bubbles,groups,timing,picture,signal,onPartial,isVisible,contextFor,paidJob}) {
       const {settings,cache,translator} = this.deps;
       const rows = groups.map(g=>({
         id:bubbles[g[0]].id,
@@ -854,18 +922,32 @@
       for (const warning of description.warnings||[]) this.deps.onWarning?.(warning);
       const expected = description.engine;
       const claude = expected.id==='claude', hybrid = expected.id==='hybrid';
+      const pageIdentity = claude ? await Contract.hashIdentity(JSON.stringify({
+        engine:expected, image:bubbles.map(b=>b.id), rows,
+        glossary:Object.entries(settings.glossary||{}).sort(([a],[b])=>a.localeCompare(b))
+      })) : null;
+      abortIfNeeded(signal);
+      const replayKey=paidJob && pageIdentity ? JSON.stringify([paidJob.chapter,pageIdentity]) : null;
+      const recovered = this.resumable.get(replayKey);
+      if (recovered && (!recovered.partial || !paidJob.manual)) {
+        const consume=recovered.partial ? () => this.resumable.delete(replayKey) : undefined;
+        paidJob.onResume(consume,recovered.epoch===paidJob.contextEpoch());
+        timing.engine = expected;
+        timing.translationCacheHits = recovered.rows.filter(b=>b.tr).length;
+        return recovered.rows;
+      }
+      let progress = this.claudeProgress.get(pageIdentity);
+      const resuming = progress?.deferred && !paidJob?.manual;
+      let mixedContext = false;
       const out = bubbles.map(b=>({...b,tr:null}));
-      let previous = [];
+      let hybridPrevious = [];
+      const precedingBatches = [];
+      let batchesEpoch = paidJob?.contextEpoch();
       const trStart = performance.now();
       // Claude görüntü parçalarının toplam boyutunu da sınırla.
       for (const [start,end] of splitBatches(rows,claude ? 32 : 256)) {
         abortIfNeeded(signal);
-        const request = Contract.normalizeRequest({balloons:rows.slice(start,end),glossary:settings.glossary});
-        if (contextFor && (claude || (hybrid && globalThis.MangaFlowHybrid.needsPrior(request)))) {
-          if (!start) previous = await contextFor(bubbles);
-          if (previous.length) request.previous=Contract.dialogue(previous,hybrid ? 3 : settings.memoryDepth);
-          abortIfNeeded(signal);
-        }
+        const base = Contract.normalizeRequest({balloons:rows.slice(start,end),glossary:settings.glossary});
         const batch = groups.slice(start,end);
         const expand = translations => {
           const tr = out.map(b=>b.tr);
@@ -876,34 +958,87 @@
           });
           return tr;
         };
-        const identity=await Contract.storageIdentity(expected,request);
-        let response=await cache.get('tr',identity,expected.version);
-        if (response) timing.translationCacheHits+=batch.reduce((n,g)=>n+g.length,0);
-        else {
+        const savedBatch = progress?.batches.get(start);
+        let request, response, memoryOverride, requestedMemory, contextEpoch, responseIdentity;
+        let cropsPromise;
+        while (!response) {
+          const liveSettings = this.deps.settings;
+          const memory = memoryOverride || Contract.memoryOptions(liveSettings);
+          const epoch = paidJob?.contextEpoch();
+          if (batchesEpoch !== epoch || !memory.chapterMemory) precedingBatches.length=0;
+          batchesEpoch=epoch;
+          contextEpoch=epoch;
+          requestedMemory=memory;
+          request = {...base};
+          if (claude && memory.chapterMemory) {
+            const previous = contextFor ? await contextFor(bubbles,memory.memoryDepth) : [];
+            const dialogue = Contract.dialogue([...previous,...precedingBatches],memory.memoryDepth);
+            if (dialogue.length) request.previous=dialogue;
+          } else if (hybrid && contextFor && globalThis.MangaFlowHybrid.needsPrior(request)) {
+            if (!start) hybridPrevious = await contextFor(bubbles,3);
+            if (hybridPrevious.length) request.previous=Contract.dialogue(hybridPrevious,3);
+          }
+          const identity=await Contract.storageIdentity(expected,request);
+          abortIfNeeded(signal);
+          const cached=await cache.get('tr',identity,expected.version);
+          abortIfNeeded(signal);
+          if (claude && (liveSettings!==this.deps.settings || contextEpoch!==paidJob?.contextEpoch())) {
+            memoryOverride=undefined;
+            continue;
+          }
+          response=cached || (resuming || savedBatch?.translations.every(Boolean) ? savedBatch : null);
+          if (response) {
+            responseIdentity=cached ? identity : savedBatch.contextIdentity;
+            if (responseIdentity!==identity) mixedContext=true;
+            timing.translationCacheHits+=batch.reduce((n,g)=>n+g.length,0);
+            break;
+          }
           const extra = claude ? async active => {
             const ids = new Set(active.balloons.map(b=>b.id));
             const needed = batch.filter(g=>ids.has(bubbles[g[0]].id));
-            const crops=await balloonCrops(picture,bubbles,needed,signal).catch(()=>{
+            const crops=await (cropsPromise ??= balloonCrops(picture,bubbles,needed,signal).catch(()=>{
               abortIfNeeded(signal);
               this.deps.onWarning?.('Kırpıntı hazırlanamadı, Claude yalnızca metni kullanacak.');
               return {};
-            });
-            return {crops};
+            }));
+            if (liveSettings!==this.deps.settings || contextEpoch!==paidJob?.contextEpoch()) throw new ClaudeMemoryChanged();
+            return {crops,memory,onStart:paidJob?.start};
           } : undefined;
-          const job = await translateProgressively({request,bubbles,translator,cache,expected,signal,expand,extra,
-            partials:this.partials,plan:claude?[256]:planFor(expected.id,isVisible()),
-            onPartial:onPartial ? result=>{
-              abortIfNeeded(signal);
-              timing.firstPartialMs ??= performance.now()-timing.started;
-              onPartial(result);
-            } : null});
+          let job;
+          try {
+            job = await translateProgressively({request,bubbles,translator,cache,expected,signal,expand,extra,
+              partials:claude ? undefined : this.partials,priorTranslations:savedBatch?.translations,
+              plan:claude?[256]:planFor(expected.id,isVisible()),
+              onPartial:onPartial ? result=>{
+                abortIfNeeded(signal);
+                timing.firstPartialMs ??= performance.now()-timing.started;
+                onPartial(result);
+              } : null});
+          } catch (e) {
+            if (e instanceof ClaudeDeferred && progress) progress.deferred=true;
+            if (!(e instanceof ClaudeMemoryChanged)) throw e;
+            abortIfNeeded(signal);
+            memoryOverride=e.memory;
+            continue;
+          }
           abortIfNeeded(signal);
           response=job.full;
-          if (job.complete&&!response.translations.includes(null)) {
+          responseIdentity=!savedBatch || savedBatch.contextIdentity===identity ? identity : null;
+          if (!responseIdentity) mixedContext=true;
+          if (job.complete && responseIdentity && !response.translations.includes(null)) {
             const actual=await Contract.storageIdentity(response.engine,request);
             await cache.put('tr',actual,response,response.engine.version);
           }
           timing.providerMetrics=response.metrics;
+        }
+        if (claude && response.engine.id===expected.id && response.engine.model===expected.model &&
+            response.engine.version===expected.version && response.translations.some(Boolean)) {
+          if (!progress) {
+            progress = {batches:new Map(),deferred:false};
+            this.claudeProgress.set(pageIdentity,progress);
+            if (this.claudeProgress.size>40) this.claudeProgress.delete(this.claudeProgress.keys().next().value);
+          }
+          progress.batches.set(start,{...response,contextIdentity:responseIdentity});
         }
         for (const warning of response.warnings||[]) this.deps.onWarning?.(warning);
         const dictionary=Contract.protectedGlossary(request),expanded=expand(response.translations);
@@ -911,12 +1046,20 @@
           const tr=response.translations[k], input=request.balloons[k];
           const found=Contract.issue(tr,input,dictionary);
           for (const i of g) out[i]={...bubbles[i],tr:expanded[i],issue:found?.message||null,engine:response.engine.id};
-          if ((hybrid || (claude && settings.chapterMemory)) && tr && !found)
-            previous.push({en:input.text,tr});
+          if (!tr || found) return;
+          if (hybrid) hybridPrevious.push({en:input.text,tr});
+          else if (claude && requestedMemory.chapterMemory && contextEpoch===paidJob?.contextEpoch()) precedingBatches.push({en:input.text,tr});
         });
-        previous=previous.slice(hybrid ? -3 : -12);
+        hybridPrevious=hybridPrevious.slice(-3);
         timing.engine=response.engine;
         if (end<rows.length) onPartial?.(out.slice());
+      }
+      const incomplete=groups.some(group=>group.some(i=>!out[i].tr));
+      if (progress) progress.deferred=false;
+      if (claude && !incomplete) this.claudeProgress.delete(pageIdentity);
+      if (replayKey && (paidJob.detached() || (!incomplete && mixedContext))) {
+        this.resumable.set(replayKey,{rows:out,epoch:paidJob.startedEpoch(),partial:incomplete});
+        if (this.resumable.size>40) this.resumable.delete(this.resumable.keys().next().value);
       }
       timing.translationMs=performance.now()-trStart;
       return out;
@@ -935,7 +1078,13 @@
       void corrections.write(bubble,value).catch(()=>onWarning('Elle yapılan düzeltme kaydedilemedi.'));
     }});
     const ocr = new RealOcr();
-    let translator = new RealTranslator(settings);
+    let credentialRevision = 0, credentialWarning;
+    const makeTranslator = () => {
+      const provider = new RealTranslator(settings);
+      provider.credentialRevision = () => credentialRevision;
+      return provider;
+    };
+    let translator = makeTranslator();
     let lastEngine='Henüz çeviri yapılmadı';const warnings=[];
     const Memory = globalThis.MangaFlowMemory;
     const memory = new Memory.ChapterMemory();
@@ -966,12 +1115,14 @@
       if(p.box.y+p.box.h<0.6||c.box.y>0.4||!Contract.canJoinBalloons(placed(p,r),placed(c,q)))return;
       const parts=[...ga.map(i=>A[i]),...gb.map(i=>B[i])],texts=parts.map(b=>b.text),epoch=memory.epoch;
       if (parts.some(b=>b.edited||b.credit)) return;
-      const previous=usingMemory()?memory.collect(ordered(),prevImg,settings.memoryDepth):[];
+      const memoryOptions=Contract.memoryOptions(settings);
+      const previous=usingMemory()?memory.collect(ordered(),prevImg,settings.translationMode==='hybrid'?3:memoryOptions.memoryDepth):[];
       const sig=generation+':'+hash53(JSON.stringify([texts,previous]));
       let tr=stitchCache.get(sig);
       if(!tr){if(stitching.has(sig))return;stitching.add(sig);const gen=generation;
-        try{tr=await pipeline.translateJoined(texts,session.signal,previous);}catch{if(!session.signal.aborted && gen===generation)onWarning("Sayfalar arası cümle birleştirilemedi.");return;}finally{stitching.delete(sig);}
-        if(gen!==generation||epoch!==memory.epoch)return;stitchCache.set(sig,tr);if(stitchCache.size>500)stitchCache.delete(stitchCache.keys().next().value);}
+        const contextCurrent=()=>gen===generation && epoch===memory.epoch && (settings.translationMode!=='claude' || memoryOptions.memoryDepth===settings.memoryDepth);
+        try{tr=await pipeline.translateJoined(texts,session.signal,previous,memoryOptions,contextCurrent);}catch(e){if(!(e instanceof ClaudeMemoryChanged) && !session.signal.aborted && contextCurrent())onWarning("Sayfalar arası cümle birleştirilemedi.");return;}finally{stitching.delete(sig);}
+        if(!contextCurrent())return;stitchCache.set(sig,tr);if(stitchCache.size>500)stitchCache.delete(stitchCache.keys().next().value);}
       const byId=new Map(parts.map((b,i)=>[b.id,tr.parts[i]]));
       for(const [im,list] of [[prevImg,results.get(prevImg)],[img,results.get(img)]]){if(!list)continue;const next=list.map(b=>!b.edited && byId.has(b.id)?{...b,tr:byId.get(b.id),engine:tr.engine,issue:null}:b);
         results.set(im,next);
@@ -1010,12 +1161,25 @@
     const retryAfter = new Map();
     let clearing = false;
     let generation = 0;
-    const permanentKeys = new Set(), pausedKeys = new Set();
+    const permanentKeys = new Set(), pausedKeys = new Set(), credentialKeys = new Set(), noTextKeys = new Set();
+    const paidJobs = new Set();
+    const blocked = key => permanentKeys.has(key) || credentialKeys.has(key);
+    function clearCredentialBlocks() {
+      credentialKeys.clear();
+      credentialWarning = undefined;
+    }
     const queue = new TaskQueue(1, (key, err) => {
       if (err instanceof PermanentError) permanentKeys.add(key);
+      if (err.code==='no-text') noTextKeys.add(key);
       pushError(key, err);
     });
-    const previewQueue = new TaskQueue(2, (key, err) => { if (err instanceof PermanentError && /^Hızlı ön çeviri/.test(err.message)) onWarning(err.message); });
+    const previewQueue = new TaskQueue(2, (key, err) => {
+      if (err.code==='no-text') {
+        noTextKeys.add(key);
+        permanentKeys.add(key);
+        pushError(key,err);
+      } else if (err instanceof PermanentError && /^Hızlı ön çeviri/.test(err.message)) onWarning(err.message);
+    });
     function pushError(src, err) {
       const message = err instanceof Error ? err.message : String(err);
       const previous = errors.at(-1);
@@ -1043,16 +1207,16 @@
       overlay.setMatchTextStyle(settings.matchTextStyle);
       overlay.setMatchTextColor(settings.matchTextColor);
       overlay.setOverlayFont(settings.overlayFont);
-      // Görünüm değişiklikleri çeviriyi yeniden başlatmadan sonraki OCR işlemlerine ulaşır.
+      // Bu ayarlar mevcut çevirileri yenilemeden sonraki motor isteğine ulaşır.
       for (const stage of [pipeline,previewPipeline]) {
-        if (stage) stage.deps.settings = {...stage.deps.settings,overlayFont:settings.overlayFont,matchTextStyle:settings.matchTextStyle};
+        if (stage) stage.deps.settings = settings;
       }
       if (settings.debugMock !== prevMock || settings.readingDirection!==prevDirection || JSON.stringify(Contract.options(settings))!==prevTranslation || generation === 0) {
         if (generation > 0) manualRun=null;
         generation++;queue.cancelAll({includeRunning:true});
         memory.clear();
         stitchCache.clear();
-        translator.local?.destroy();translator = new RealTranslator(settings);
+        translator.local?.destroy();translator = makeTranslator();
         warmed = false;
         prepared = new WeakMap();
         pipeline = makePipeline();
@@ -1061,7 +1225,8 @@
         partialElements = new WeakSet();
         attempts.clear();
         retryAfter.clear();
-        permanentKeys.clear(); pausedKeys.clear();
+        permanentKeys.clear(); pausedKeys.clear(); noTextKeys.clear();
+        clearCredentialBlocks();
         errors.length = 0;
         hybridStats=null;
         lastEngine = 'Henüz çeviri yapılmadı';
@@ -1088,11 +1253,32 @@
       }
       return images;
     }
+    function verifyReload(img,state) {
+      if (!state.contentKey) {
+        if (queue.has(state.key) || previewQueue.has(state.key)) state.reloadPending=true;
+        return;
+      }
+      state.reloadPending=false;
+      state.reloadController?.abort();
+      const controller=new AbortController(), gen=generation;
+      state.reloadController=controller;
+      const signal=AbortSignal.any([session.signal,controller.signal]);
+      const check=pipeline.identifyImage(img,signal).then(key=>{
+        if (signal.aborted || gen!==generation || watcher.states.get(img)!==state || key===state.contentKey) return;
+        watcher.drop(img);
+        watcher.consider(img);
+      }).catch(()=>{}).finally(()=>{
+        if (state.reloadCheck!==check) return;
+        state.reloadController=state.reloadCheck=undefined;
+        feedQueue();
+      });
+      state.reloadCheck=check;
+    }
     function schedule(img, prio) {
       const state = watcher.states.get(img);
-      if (changingSeries || clearing || !state || !permitted(img) || !inChapter(img) || completedElements.has(img) || state.src !== (img.currentSrc || img.src)) return;
+      if (changingSeries || clearing || !state || state.reloadCheck || !permitted(img) || !inChapter(img) || completedElements.has(img) || state.src !== (img.currentSrc || img.src)) return;
       const key = state.key;
-      if (permanentKeys.has(key) || retryAfter.get(key) > Date.now()) return;
+      if (blocked(key) || retryAfter.get(key) > Date.now()) return;
       // Bir anahtarı izleyen birden çok öğe, işlemin bitişini yalnızca bir kez ele alır.
       if (queue.has(key) || previewQueue.has(key)) {
         updatePriority(key);
@@ -1107,20 +1293,22 @@
           if (!source || gen !== generation || signal.aborted) return;
           sourceState = watcher.states.get(source);
           const result = await stage.process(source, signal, partial => {
-            if (gen !== generation || signal.aborted) return;
+            if (gen !== generation || signal.aborted || sourceState.reloadCheck) return;
             for (const target of matchingImages(key)) {
               if (!completedElements.has(target)) overlay.render(target, partial);
             }
           }, () => true, sourceState);
-          if (gen !== generation || signal.aborted) return;
+          while (sourceState.reloadCheck) await sourceState.reloadCheck;
+          if (gen !== generation || signal.aborted || watcher.states.get(source)!==sourceState) return;
           for (const target of matchingImages(key)) {
             if (completedElements.has(target)) continue;
             previews.set(target, result);
             overlay.render(target, result);
           }
         }).then(res => {
-          if (gen !== generation || (res !== "done" && res !== "error")) return;
+          if (gen !== generation || noTextKeys.has(key) || (res !== "done" && res !== "error")) return;
           const targets = matchingImages(key).filter(target => !completedElements.has(target));
+          if (sourceState && !targets.some(target=>watcher.states.get(target)===sourceState)) return;
           const lines = prepared.get(sourceState);
           for (const target of targets) {
             if (!previews.has(target)) previews.set(target, []);
@@ -1135,19 +1323,47 @@
       void queue.enqueue(key, prio, async signal => {
         const target = matchingImages(key).find(element => !completedElements.has(element));
         if (!target || gen !== generation || signal.aborted) return;
-        const job = usingMemory() ? memory.begin(target) : null;
+        const imageState = watcher.states.get(target);
+        let job = usingMemory() ? memory.begin(target) : null;
+        const contextFor = (bubbles,depth) => {
+          if (!usingMemory()) return [];
+          if (job?.epoch!==memory.epoch) {
+            job?.finish();
+            job=memory.begin(target);
+          }
+          const ids=bubbles.map(b=>b.id);
+          return settings.translationMode==='hybrid' ? memory.collect(ordered(),target,3,false,ids) :
+            memory.before(ordered,target,depth,ids,signal,job.epoch);
+        };
+        let consumeResume, paidEpoch, resumedMemory = true;
+        const paidJob = {
+          chapter: scope.chapter,
+          manual: manualTarget(target),
+          start: () => {
+            if (imageState.reloadCheck) throw new ClaudeDeferred();
+            if (!paidJob.manual && (watcher.states.get(target)!==imageState ||
+                !matchingImages(key).some(element=>watcher.states.get(element).prio!==null))) throw new ClaudeDeferred();
+            paidEpoch ??= memory.epoch;
+            paidJobs.add(key);
+          },
+          detached: () => !!paidEpoch && watcher.states.get(target)!==imageState,
+          contextEpoch: () => memory.epoch,
+          startedEpoch: () => paidEpoch,
+          onResume: (consume, allowMemory) => { consumeResume=consume; resumedMemory=allowMemory; }
+        };
         try {
           const result = await stage.process(target, signal, partial => {
-            if (gen !== generation || signal.aborted) return;
+            if (gen !== generation || signal.aborted || paidJob.detached() || imageState.reloadCheck) return;
             for (const element of matchingImages(key)) {
               if (!completedElements.has(element)) overlay.render(element, withPreview(element, partial));
             }
-          }, () => matchingImages(key).some(element => watcher.states.get(element).prio === 0), watcher.states.get(target), job ? bubbles =>
-            settings.translationMode==='hybrid' ? (job.epoch===memory.epoch?memory.collect(ordered(),target,3,false,bubbles.map(b=>b.id)):[]) :
-            memory.before(ordered,target,settings.memoryDepth,bubbles.map(b=>b.id),signal,job.epoch) : undefined);
-          if (gen !== generation || signal.aborted) return;
+          }, () => matchingImages(key).some(element => watcher.states.get(element).prio === 0), imageState, contextFor, paidJob);
+          while (imageState.reloadCheck) await imageState.reloadCheck;
+          if (gen !== generation || signal.aborted || watcher.states.get(target)!==imageState) return;
+          let rendered = false;
           for (const element of matchingImages(key)) {
             if (completedElements.has(element)) continue;
+            rendered = true;
             const shown = withPreview(element, result);
             overlay.render(element, shown);
             if (result.some(b=>!b.credit && !b.tr?.trim())) {
@@ -1161,16 +1377,28 @@
             partialElements.delete(element);
             completedElements.add(element);
             results.set(element, shown);
-            if (job && usingMemory()) memory.record(element, result, job.epoch);
+            if (job && usingMemory() && resumedMemory && (!paidEpoch || paidEpoch===memory.epoch))
+              memory.record(element, result, job.epoch);
             prepared.delete(watcher.states.get(element));
             previews.delete(element);
             stitchAround(element);
           }
+          if (rendered) consumeResume?.();
           attempts.delete(key);
           retryAfter.delete(key);
-        } finally { job?.finish(); }
+        } catch (error) {
+          if (error instanceof ClaudeDeferred) return;
+          if (!(error instanceof ClaudeCredentialError)) throw error;
+          if (!signal.aborted && gen===generation && !error.stale && error.revision===credentialRevision) {
+            credentialKeys.add(key);
+            credentialWarning=error.message;
+          }
+        } finally {
+          paidJobs.delete(key);
+          job?.finish();
+        }
       }).then(res => {
-        if (res !== "error" || gen !== generation) return;
+        if (res !== "error" || gen !== generation || noTextKeys.has(key)) return;
         const n = (attempts.get(key) ?? 0) + 1;
         attempts.set(key, n);
         // Claude her denemede ücret alabilir: hata sonrası kendiliğinden yeniden gönderilmez.
@@ -1197,13 +1425,21 @@
         else if (manualTarget(img)) priority = Math.min(priority, 2);
       }
       for (const jobs of [queue, previewQueue]) {
-        if (priority === Infinity) jobs.cancel(key);
+        if (priority === Infinity && !(jobs===queue && paidJobs.has(key))) jobs.cancel(key);
         else jobs.reprioritize(key, priority);
       }
     }
     const watcher = new ImageWatcher({
       ignore: img => !!img.closest(`#${HOST_ID}`),
-      onTrack: state => chapterOf.set(state,scope.chapter),
+      onTrack: (state,img) => {
+        chapterOf.set(state,scope.chapter);
+        state.onContentKey=key=>{
+          if (watcher.states.get(img)!==state) return;
+          state.contentKey=key;
+          if (state.reloadPending) verifyReload(img,state);
+        };
+      },
+      onReload: verifyReload,
       onChange: (img, prio) => {
         const {key} = watcher.states.get(img);
         if (queue.has(key) || previewQueue.has(key)) updatePriority(key);
@@ -1217,7 +1453,7 @@
         previews.delete(img);
         updatePriority(key);
         if (!matchingImages(key).length) {
-          if (settings.translationMode !== 'claude') permanentKeys.delete(key);
+          if (settings.translationMode !== 'claude' && !noTextKeys.has(key)) permanentKeys.delete(key);
           attempts.delete(key);
           retryAfter.delete(key);
         }
@@ -1228,7 +1464,8 @@
     function newChapter() {
       translator.hybrid?.clear();
       manualRun=null;warnings.length=0;
-      permanentKeys.clear(); pausedKeys.clear();
+      permanentKeys.clear(); pausedKeys.clear(); noTextKeys.clear();
+      clearCredentialBlocks();
       attempts.clear();
       retryAfter.clear();
       errors.length = 0;
@@ -1259,6 +1496,11 @@
         try { applySettings(changes[KEY].newValue || {}); }
         catch { applySettings({autoTranslate:false}); onWarning("Geçersiz ayarlar nedeniyle çeviri duraklatıldı."); }
       }
+      if (changes[CLAUDE_KEY] || changes[CLAUDE_KEY_VERIFIED]) {
+        credentialRevision++;
+        clearCredentialBlocks();
+        if (settings.translationMode==='claude') feedQueue();
+      }
     }
     chrome.storage.onChanged.addListener(storageChanged);
     function onNavigate() {
@@ -1271,6 +1513,7 @@
         scope = next;
         memory.clear();
         stitchCache.clear();
+        pipeline.resumable.clear();
         newChapter();
         if (seriesChanged || usingMemory()) {
           generation++;
@@ -1293,7 +1536,7 @@
       const candidates = [];
       const now = Date.now();
       for (const [img, {key, prio}] of watcher.states) {
-        if (!inChapter(img) || (!manualTarget(img) && (!settings.autoTranslate || prio === null)) || completedElements.has(img) || permanentKeys.has(key)
+        if (!inChapter(img) || (!manualTarget(img) && (!settings.autoTranslate || prio === null)) || completedElements.has(img) || blocked(key)
             || retryAfter.get(key) > now || queue.has(key) || previewQueue.has(key)) continue;
         candidates.push({img, priority: prio ?? 2});
       }
@@ -1322,7 +1565,7 @@
         total++;
         if (completedElements.has(img)) done++;
         else if (partialElements.has(img)) partial++;
-        else if (permanentKeys.has(state.key) && !pausedKeys.has(state.key)) failed++;
+        else if (blocked(state.key) && !pausedKeys.has(state.key)) failed++;
       }
       return {
         active: true,
@@ -1335,7 +1578,7 @@
         translator: translator.id,
         engineState,
         timings: [...timings],
-        warnings:[...warnings],lastEngine,hybridStats,
+        warnings:credentialWarning ? [...warnings,credentialWarning] : [...warnings],lastEngine,hybridStats,
         errors: [...errors],
         settings: baseSettings,
         series: { key: scope.series, label: scope.label, glossary: seriesTerms }
@@ -1353,7 +1596,8 @@
               const src=img.currentSrc || img.src;
               if (src && !img.closest('#'+HOST_ID)) manualRun.set(img,src);
             }
-            permanentKeys.clear(); pausedKeys.clear();
+            permanentKeys.clear(); pausedKeys.clear(); noTextKeys.clear();
+            clearCredentialBlocks();
             attempts.clear();
             retryAfter.clear();
             errors.length = 0;
@@ -1406,11 +1650,12 @@
               if(!r?.ok) throw Error(r?.error || 'Motor önbelleği temizlenemedi.');
             })]).then(() => {
               attempts.clear();
-              if (settings.translationMode !== 'claude') { permanentKeys.clear(); pausedKeys.clear(); }
+              if (settings.translationMode !== 'claude') { permanentKeys.clear(); pausedKeys.clear(); noTextKeys.clear(); }
               retryAfter.clear();
               stitchCache.clear();
               errors.length = 0;
               warnings.length = 0;
+              if (settings.translationMode !== 'claude') clearCredentialBlocks();
               completedElements = new WeakSet();
               partialElements = new WeakSet();
               overlay.clear();

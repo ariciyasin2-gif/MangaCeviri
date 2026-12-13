@@ -32,23 +32,105 @@ await test('Ön çeviri ve ana motor görüntüyü bir kez indirir ve okur', asy
   assert.ok(!JSON.stringify(prepared.get(img)).includes('base64'));
   await cache.close();
 });
-await test('Önbellekte sonucu olan başka köken görseli yeniden indirilmez', async () => {
-  let downloads = 0, reads = 0;
+await test('Başka köken görseli bayt özetiyle tanınır: aynı bayt OCR\'ı ve kimliği korur, aynı adres ve boyutta değişen bayt yeniden okunur', async () => {
+  let downloads = 0, reads = 0, translations = 0, payload = 'data:image/png;base64,BBBB';
   ctx.fetch = async () => { throw Error('CDN'); };
-  ctx.chrome = {runtime: {sendMessage: async () => { downloads++; return {ok: true, result: 'data:image/png;base64,BBBB'}; }}};
-  const cache = new Cache('alias-' + Date.now());
-  const ocr = {version: 'test', recognize: async () => { reads++; return {width: 800, height: 800, lines: [
-    {text:'HELLO THERE!', confidence:90, box:{x:22,y:30,w:210,h:35}}]}; }};
+  ctx.chrome = {runtime: {sendMessage: async () => { downloads++; return {ok: true, result: payload}; }}};
+  const cache = new Cache('bytes-' + Date.now());
+  const ocr = {version: 'test', recognize: async data => { reads++; return {width: 800, height: 800, lines: [
+    {text: data.endsWith('BBBB') ? 'HELLO THERE!' : 'GOOD BYE NOW!', confidence:90, box:{x:22,y:30,w:210,h:35}}]}; }};
   const engine = {id:'opus', model:'opus', version:'v1'};
-  const translator = {describe: async () => ({engine, warnings: []}), translate: async () => ({engine, translations:['Merhaba!']})};
+  const translator = {describe: async () => ({engine, warnings: []}), translate: async r => { translations++; return {engine, translations:r.balloons.map(()=>'Merhaba!')}; }};
   const run = img => new Pipeline({cache, ocr, translator, settings:{translationMode:'opus', glossary:{}}}).process(img, new AbortController().signal);
   const img = {src: 'https://cdn.example.test/ch1/001.webp', naturalWidth: 800, naturalHeight: 800};
-  assert.equal((await run(img))[0].tr, 'Merhaba!');
-  assert.equal((await run({...img}))[0].tr, 'Merhaba!');
-  assert.equal(downloads, 1, 'Önbellek isabetinde görsel yeniden indirildi.');
+  const first = await run(img);
+  assert.equal(first[0].tr, 'Merhaba!');
+  assert.equal(downloads, 1, 'Tek işlemde görsel birden çok kez indirildi.');
+  // Aynı bayt: OCR ve çeviri önbellekten, kimlik değişmez (ücretli çeviri geçersizleşmez).
+  const again = await run({...img});
   assert.equal(reads, 1);
-  await run({...img, naturalWidth: 801});
-  assert.equal(downloads, 2, 'Boyutu farklı görsel aynı kayıt sayıldı.');
+  assert.equal(translations, 1);
+  assert.equal(again[0].id, first[0].id);
+  assert.equal(downloads, 2, 'Bayt kimliği için her işlemde tek indirme yapılır.');
+  // Aynı adres ve boyut, değişen bayt: eski OCR kullanılmaz.
+  payload = 'data:image/png;base64,CCCC';
+  const changed = await run({...img});
+  assert.equal(reads, 2, 'Baytı değişen görsel eski OCR sonucunu aldı.');
+  assert.equal(changed[0].text, 'GOOD BYE NOW!');
+  assert.notEqual(changed[0].id, first[0].id);
+  // Eski içerik geri gelince önceki OCR ve çeviri yeniden kullanılır.
+  payload = 'data:image/png;base64,BBBB';
+  const before = translations;
+  const back = await run({...img});
+  assert.equal(reads, 2);
+  assert.equal(translations, before);
+  assert.equal(back[0].id, first[0].id);
+  await cache.close();
+});
+const ocrKey = async data => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(data))), b => b.toString(16).padStart(2, '0')).join('');
+const isNoText = e => e.name === 'PermanentError' && e.code === 'no-text' && e.manualRetry === true && /okunabilir yazı bulunamadı/.test(e.message);
+await test('Kullanılabilir OCR grubu yoksa kalıcı hata: tamamlandı sayılmaz, önbelleğe yazılmaz, çeviri gönderilmez; elle yeniden deneme OCR\'ı yeniler', async () => {
+  const data = 'data:image/png;base64,EEEE';
+  let reads = 0, translations = 0, lines = [{text:'|=~ /', confidence:40, box:{x:10,y:10,w:60,h:24}}];
+  ctx.fetch = async () => { throw Error('CDN'); };
+  ctx.chrome = {runtime: {sendMessage: async () => ({ok: true, result: data})}};
+  const cache = new Cache('notext-' + Date.now()), prepared = new WeakMap();
+  const engine = {id:'opus', model:'opus', version:'v1'};
+  const translator = {describe: async () => ({engine, warnings: []}), translate: async r => { translations++; return {engine, translations:r.balloons.map(()=>'Merhaba!')}; }};
+  const pipeline = new Pipeline({cache, prepared, ocr:{version:'test', recognize: async () => { reads++; return {width:800, height:800, lines}; }}, translator, settings:{translationMode:'opus', glossary:{}}});
+  const img = {src: 'https://cdn.example.test/blank.webp', naturalWidth: 800, naturalHeight: 800};
+  await assert.rejects(pipeline.process(img, new AbortController().signal), isNoText);
+  lines = [];
+  await assert.rejects(pipeline.process(img, new AbortController().signal), isNoText);
+  assert.equal(reads, 2);
+  assert.equal(translations, 0, 'Metinsiz görsel için ücretli çeviri istendi.');
+  assert.equal(prepared.get(img), undefined, 'Boş sonuç hazır sonuç olarak saklandı.');
+  assert.equal(await cache.get('ocr', await ocrKey(data), 'test-appearance3-rows1'), undefined, 'Boş OCR sonucu önbelleğe yazıldı.');
+  // Elle yeniden deneme: OCR yeniden çalışır ve bu kez metin bulunursa normal akış sürer.
+  lines = [{text:'HELLO THERE!', confidence:90, box:{x:22,y:30,w:210,h:35}}];
+  const result = await pipeline.process(img, new AbortController().signal);
+  assert.equal(reads, 3);
+  assert.equal(result[0].tr, 'Merhaba!');
+  await cache.close();
+});
+await test('Eski önbellekteki boş OCR dizisi ve boş hazır sonuç başarı sayılmaz, görsel bir kez yeniden okunur', async () => {
+  const data = 'data:image/png;base64,FFFF';
+  let reads = 0;
+  ctx.fetch = async () => { throw Error('CDN'); };
+  ctx.chrome = {runtime: {sendMessage: async () => ({ok: true, result: data})}};
+  const cache = new Cache('legacy-empty-' + Date.now());
+  const img = {src: 'https://cdn.example.test/legacy.webp', naturalWidth: 800, naturalHeight: 800};
+  const prepared = new WeakMap([[img, []]]);
+  await cache.put('ocr', await ocrKey(data), [], 'test-appearance3-rows1');
+  const engine = {id:'opus', model:'opus', version:'v1'};
+  const translator = {describe: async () => ({engine, warnings: []}), translate: async r => ({engine, translations:r.balloons.map(()=>'Merhaba!')})};
+  const pipeline = new Pipeline({cache, prepared, ocr:{version:'test', recognize: async () => { reads++; return {width:800, height:800, lines:[
+    {text:'HELLO THERE!', confidence:90, box:{x:22,y:30,w:210,h:35}}]}; }}, translator, settings:{translationMode:'opus', glossary:{}}});
+  const result = await pipeline.process(img, new AbortController().signal);
+  assert.equal(reads, 1);
+  assert.equal(result[0].tr, 'Merhaba!');
+  assert.equal(prepared.get(img).length, 1);
+  assert.equal((await cache.get('ocr', await ocrKey(data), 'test-appearance3-rows1')).length, 1);
+  await pipeline.process({...img}, new AbortController().signal);
+  assert.equal(reads, 1, 'Yenilenen OCR sonucu yeniden kullanılmadı.');
+  await cache.close();
+});
+await test('Yalnız imza/site adresi içeren görsel metinsiz sayılmaz: başarıyla döner, çeviri gönderilmez', async () => {
+  let reads = 0, translations = 0;
+  ctx.fetch = async () => { throw Error('CDN'); };
+  ctx.chrome = {runtime: {sendMessage: async () => ({ok: true, result: 'data:image/png;base64,GGGG'})}};
+  const cache = new Cache('credit-only-' + Date.now());
+  const engine = {id:'opus', model:'opus', version:'v1'};
+  const translator = {describe: async () => ({engine, warnings: []}), translate: async r => { translations++; return {engine, translations:r.balloons.map(()=>'x')}; }};
+  const pipeline = new Pipeline({cache, ocr:{version:'test', recognize: async () => { reads++; return {width:800, height:800, lines:[
+    {text:'PR leafsky', confidence:95, box:{x:500,y:700,w:120,h:24}},
+    {text:'Asura.gg/discord Asurascans.com', confidence:95, box:{x:100,y:760,w:300,h:24}}]}; }}, translator, settings:{translationMode:'opus', glossary:{}}});
+  const img = {src: 'https://cdn.example.test/credits-only.webp', naturalWidth: 800, naturalHeight: 800};
+  const result = await pipeline.process(img, new AbortController().signal);
+  assert.ok(result.length > 0 && result.every(b => b.credit && b.tr === null));
+  await pipeline.process({...img}, new AbortController().signal);
+  assert.equal(reads, 1);
+  assert.equal(translations, 0);
   await cache.close();
 });
 await test('OCR ve çeviri önbelleği dönüşümlü yazıldığında ikisi de budanır', async () => {
