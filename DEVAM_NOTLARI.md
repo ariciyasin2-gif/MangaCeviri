@@ -1,6 +1,6 @@
-# MangaFlow 0.5.0-rc.7
+# MangaFlow 0.5.0
 
-## 13 Aralık 2026 (akşam)
+## Son düzeltmeler (rc.7)
 
 - Bölüm hafızası bağlamı değişince yalnızca eksik balonlar Claude'a yeniden gönderilir. Tamamlanan gruplar tekrar ücretlendirilmez.
 - Sunucuya ulaşmış bir Claude isteği kaydırma veya görselin sayfadan kaldırılması nedeniyle iptal edilmez. Sonraki paketler görsel yeniden görünene kadar bekler.
@@ -9,9 +9,7 @@
 - OCR okunabilir metin bulamazsa görsel tamamlandı sayılmaz ve çeviriye gönderilmez. Önbellekteki eski boş sonuçlar da yeniden okunur.
 - Hafıza derinliği veya açma/kapatma değişikliği bir sonraki Claude isteğine hemen yansır. Servis çalışanı eski ayarla gelen isteği reddeder.
 
-## 13 Aralık 2026 (sabah, rc.6)
-
-## 13 Aralık 2026
+## Güvenilirlik ve gizlilik (rc.6)
 
 - Claude sınaması sürerken motor, model, anahtar veya genel ayar değişirse geç gelen yanıt yeni seçimi değiştiremez. Önbellek temizliği nedeniyle bekletilen resimler hata sayılmaz. Aynı resim sayfadan kaldırılıp yeniden eklenirse başarısız Claude isteği tekrarlanmaz.
 - Okuma adresi protokol, alan adı ve bağlantı noktasıyla doğrulanır. İzin verilmezse eklenti başlatılmaz.
@@ -20,8 +18,6 @@
 - Kısmi çeviri sayısı menüde görünür. Tek başına seslenme olarak kullanılan Jinwoo! gibi adlar korunur. The King gibi unvanlar otomatik olarak özel ad kabul edilmez.
 - Oturumlar kısa olsa da önbellek sınırı uygulanır. OCR ısınmasının tekrarlanması boşta bellek bırakmayı engellemez. Sistem yazı tipi eşleşmeleri korunur.
 - Yerel denemede iki manga görseli üç tur işlendi. Her tur 25 gruptan altısı imza veya site adresi olarak ayrıldı. 15 grup çevrildi, dört grup eksik kaldı. Canlı Claude kullanılmadı.
-
-## 0.5.0 sürüm adaylarındaki diğer değişiklikler
 
 ## Claude maliyeti ve güvenlik
 
