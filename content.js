@@ -1,7 +1,7 @@
 (function() {
   "use strict";
   const {DEFAULT_SETTINGS, sanitizeSettings} = globalThis.MangaFlowTranslation;
-  const {Cache, TaskQueue, PermanentError, Corrections} = globalThis.MangaFlowStore || {};
+  const {Cache, RemoteCache, removeSiteCache, TaskQueue, PermanentError, Corrections} = globalThis.MangaFlowStore || {};
   const KEY = "mangaflow.settings";
   const ENABLED_KEY = "mangaflow.enabled";
   const CLAUDE_KEY = "mangaflow.claudeKey";
@@ -1072,7 +1072,8 @@
   function startPage(onDeactivate) {
     const session = new AbortController();
     let settings = { ...DEFAULT_SETTINGS };
-    const cache = new Cache();
+    const cache = new RemoteCache();
+    void removeSiteCache().catch(() => {});
     const corrections = new Corrections(chrome.storage.local,hash53(location.origin));
     const overlay = new OverlayRenderer({onEdit(img,bubble,index,value) {
       // Çizilen balon listesi süzülmüş olabilir; satır sıra numarasıyla değil kimlikle bulunur.

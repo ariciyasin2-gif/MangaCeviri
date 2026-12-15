@@ -1,6 +1,7 @@
 import './english-words.js';
 import './translation-contract.js';
 import './manga-fonts.js';
+import './content-store.js';
 import {OllamaClient} from './ollama-client.js';
 import {ClaudeClient,engineFor} from './claude-client.js';
 import {claudeKeys} from './claude-key-store.js';
@@ -89,6 +90,14 @@ function readMangaFont(name) {
   }
   return mangaFontAssets.get(name);
 }
+// Çeviri önbelleği eklentinin kendi kökeninde tutulur; site betikleri bu kayıtları göremez ve değiştiremez.
+const translationCache=new globalThis.MangaFlowStore.Cache('mangaflow',indexedDB);
+chrome.runtime.onMessage.addListener((m,s,reply)=>{
+  if(m?.type!=='translationCache')return false;
+  if(s.id!==chrome.runtime.id||!s.tab){reply({ok:false,error:'Önbellek yalnızca eklentinin sayfa betiğinden kullanılabilir.'});return false;}
+  globalThis.MangaFlowStore.serveCache(translationCache,m).then(reply,e=>reply({ok:false,error:e?.message||String(e)}));
+  return true;
+});
 chrome.runtime.onMessage.addListener((m,s,reply)=>{if(m.target==='engine')return false;
 const run=async()=>{
 if(m.type==='setGlobalEnabled'){
