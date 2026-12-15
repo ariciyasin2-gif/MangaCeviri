@@ -209,7 +209,9 @@ if(m.type==='ollamaCancel'||m.type==='hybridCancel'){ollamaJobs.get(jobKey)?.abo
  if(!s.tab&&s.url?.split(/[?#]/)[0]!==chrome.runtime.getURL('popup/popup.html'))throw Error('Önbellek temizleme yalnızca eklentiden yapılabilir.');
  ollamaClient.clearCache();if(await chrome.offscreen.hasDocument()){const r=await chrome.runtime.sendMessage({target:'engine',op:'clearEngineCache'});if(!r?.ok)throw Error(r?.error||'Yerel motor önbelleği temizlenemedi.');}return {ok:true};
 }
-const power=await requireEnabled();const raw=(await chrome.storage.local.get('mangaflow.settings'))['mangaflow.settings']||{},o=globalThis.MangaFlowTranslation.options(raw);
+const power=await requireEnabled();const raw=(await chrome.storage.local.get('mangaflow.settings'))['mangaflow.settings']||{};
+// Popup, Gemma'yı açmadan önce yazılan adresi kaydetmeden sınar. Yalnızca eklenti sayfası bu yolu kullanabilir ve izin yine denetlenir.
+const o=globalThis.MangaFlowTranslation.options(m.type==='ollamaProbe'&&typeof m.endpoint==='string'&&!s.tab?{...raw,ollamaEnabled:true,ollamaEndpoint:m.endpoint}:raw);
 if(hybrid && o.translationMode!=='hybrid')throw Error('Hibrit mod kapalı.');
 if(!o.ollamaEnabled)throw Error('Ollama bağlantısı kapalı; açık onay olmadan bağlantı kurulmaz.');
 if(m.options&&(m.options.ollamaEndpoint!==o.ollamaEndpoint||m.options.ollamaModel!==o.ollamaModel))throw Error('Ollama ayarları değişti; işlemi yeniden başlatın.');

@@ -28,8 +28,10 @@
   function concurrencyFor(profile) {
     return profile === "fast" ? 3 : 2;
   }
+  // Yanıt gelmemesi (servis çalışanı yeniden başladı) ve çeviri çalışanının çökmesi de geçicidir; zaman aşımı kalıcı sayılır.
+  const TRANSIENT_ENGINE=/^Çeviri çalışanı durdu|message port closed|Receiving end does not exist|Could not establish connection/;
   // Motor kuyruğu dolu (busy) geçicidir (ör. birden çok sekme): kalıcı hata sayılmaz, yeniden denenir.
-  async function engine(op,payload,signal){const requestId=crypto.randomUUID();const cancel=()=>{void chrome.runtime.sendMessage({type:'engine',op:'cancel',requestId}).catch(()=>{});};signal?.addEventListener('abort',cancel,{once:true});try{if(signal)abortIfNeeded(signal);const r=await chrome.runtime.sendMessage({type:'engine',op,requestId,...payload});if(signal)abortIfNeeded(signal);if(!r?.ok)throw r?.busy?new Error(r.error):new PermanentError(r?.error||'Motor yanıt vermedi');return r.result;}finally{signal?.removeEventListener('abort',cancel);}}
+  async function engine(op,payload,signal){const requestId=crypto.randomUUID();const cancel=()=>{void chrome.runtime.sendMessage({type:'engine',op:'cancel',requestId}).catch(()=>{});};signal?.addEventListener('abort',cancel,{once:true});try{if(signal)abortIfNeeded(signal);const r=await chrome.runtime.sendMessage({type:'engine',op,requestId,...payload});if(signal)abortIfNeeded(signal);if(!r?.ok)throw r?.busy||!r||TRANSIENT_ENGINE.test(r.error||'')?new Error(r?.error||'Motor yanıt vermedi'):new PermanentError(r.error);return r.result;}finally{signal?.removeEventListener('abort',cancel);}}
   // OCR önbelleği sürüm taşır; model değişince eski sonuçlar kullanılmaz.
   class RealOcr {
     id = 'PP-OCR (PaddleOCR) / İngilizce';
@@ -1073,7 +1075,8 @@
     const cache = new Cache();
     const corrections = new Corrections(chrome.storage.local,hash53(location.origin));
     const overlay = new OverlayRenderer({onEdit(img,bubble,index,value) {
-      const row=results.get(img)?.[index];
+      // Çizilen balon listesi süzülmüş olabilir; satır sıra numarasıyla değil kimlikle bulunur.
+      const row=results.get(img)?.find((r)=>r.id===bubble.id);
       if (row && row.id===bubble.id) Object.assign(row,{edited:true,tr:value,issue:null});
       void corrections.write(bubble,value).catch(()=>onWarning('Elle yapılan düzeltme kaydedilemedi.'));
     }});
