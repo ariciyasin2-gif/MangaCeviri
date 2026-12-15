@@ -152,10 +152,10 @@ if (m.type === 'imageData') {
     for (let i = 0; i < bytes.length; i += 32768) {
       binary += String.fromCharCode(...bytes.subarray(i, i + 32768));
     }
-    const mime = response.headers.get('content-type') || 'image/png';
+    const mime = globalThis.MangaFlowTranslation.imageMime(response.headers.get('content-type'));
     return {ok: true, result: 'data:' + mime + ';base64,' + btoa(binary)};
   } finally {
-    imageDownloads.delete(requestId);
+    if (imageDownloads.get(requestId) === controller) imageDownloads.delete(requestId);
   }
 }
 return null;
@@ -254,7 +254,7 @@ if(hybrid && m.operation==='refine'){
   const result=await pending;
   return {ok:true,result};
 }
-const result=m.type==='ollamaProbe'||m.operation==='describe'?await ollamaClient.describe(o,signal):await ollamaClient.translate(m.request,o,signal,m.expected);return {ok:true,result};}finally{ollamaJobs.delete(id);}
+const result=m.type==='ollamaProbe'||m.operation==='describe'?await ollamaClient.describe(o,signal):await ollamaClient.translate(m.request,o,signal,m.expected);return {ok:true,result};}finally{if(ollamaJobs.get(id)===controller)ollamaJobs.delete(id);}
 })()).then(reply).catch(e=>reply({ok:false,error:e.message||String(e)}));return true;});
 
 // İsteğe bağlı Claude API çevirisi: anahtar yalnızca burada okunur; içerik betiği yalnızca metin ve balon kırpıntılarını gönderir.

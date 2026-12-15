@@ -36,6 +36,12 @@
   // Yanıt gövdesini en fazla `limit` bayta kadar okur. Content-Length yoksa ya da yanlışsa sınır aşıldığı anda indirmeyi keser;
   // böylece çok büyük bir görsel belleğe tamamen inmeden reddedilir.
   const IMAGE_LIMIT = 24 * 1024 * 1024;
+  // Sunucunun Content-Type başlığı veri adresine olduğu gibi yazılmaz: parametreler ve görsel olmayan türler atılır.
+  // Bilinmeyen türde "image/png" kullanılır; tarayıcı görselin türünü baytlarından zaten tanır.
+  function imageMime(type) {
+    const t = String(type || "").split(";")[0].trim().toLowerCase();
+    return /^image\/[a-z0-9.+-]{1,64}$/.test(t) ? t : "image/png";
+  }
   async function readLimited(response, limit = IMAGE_LIMIT) {
     const tooLarge = () => Object.assign(Error(`Görsel ${Math.round(limit / 1048576)} MB sınırını aşıyor`), {tooLarge: true});
     if (Number(response.headers.get("content-length")) > limit) { await response.body?.cancel().catch(() => {}); throw tooLarge(); }
@@ -426,7 +432,7 @@
     const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
     return "context:" + Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
   }
-  const api = { DEFAULT_SETTINGS, normalizeOverlayFont, sanitizeSettings, memoryOptions, dialogue, storageIdentity, hashIdentity, PROMPT_VERSION, GEMMA_MODEL, gemmaPrompt, OPUS, CHROME, wasmThreads, MODES, glossary, glossaryProblem, IMAGE_LIMIT, readLimited, options, normalizeRequest, protectedGlossary, terms, termRegex, hasTerm, issue, settle, validate, cacheIdentity, prepareSource, splitSentences, trimRepeats, isCredit, continues, canJoinBalloons, joinSources, splitTranslation, continuationGroups };
+  const api = { DEFAULT_SETTINGS, normalizeOverlayFont, sanitizeSettings, memoryOptions, dialogue, storageIdentity, hashIdentity, PROMPT_VERSION, GEMMA_MODEL, gemmaPrompt, OPUS, CHROME, wasmThreads, MODES, glossary, glossaryProblem, IMAGE_LIMIT, readLimited, imageMime, options, normalizeRequest, protectedGlossary, terms, termRegex, hasTerm, issue, settle, validate, cacheIdentity, prepareSource, splitSentences, trimRepeats, isCredit, continues, canJoinBalloons, joinSources, splitTranslation, continuationGroups };
   root.MangaFlowTranslation = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(globalThis);

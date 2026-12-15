@@ -82,6 +82,7 @@ test('Harcama sayacı liste fiyatıyla toplar ve fiyatsız modeli ayrı sayar',a
  assert.equal(addUsage({since:'bozuk'},'claude-haiku-5-5',{input_tokens:-5,output_tokens:'x'},7).requests,1);
  assert.match(usageSummary(total),/2 istek, 30\.010 giriş ve 4\.002 çıkış tokenı\. Yaklaşık 0,005 \$ \(1 istek fiyatsız modelde\)\./);
  assert.equal(usageSummary(emptyUsage()),'Henüz ücretli Claude isteği yok.');
+ assert.match(usageSummary({since:Date.now(),requests:2,cost:'bozuk'}),/2 istek, 0 giriş ve 0 çıkış tokenı\. Yaklaşık 0 \$/);
 });
 
 // Akış parçaları satır ve UTF-8 karakter ortasından bölünür; gerçek ağda da böyle gelebilir.
