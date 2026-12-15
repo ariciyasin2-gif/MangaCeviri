@@ -1515,6 +1515,9 @@
         hybridStats=null;
         const seriesChanged = next.series !== scope.series;
         scope = next;
+        // Adres güncellenmeden önce eklenen yeni bölüm görselleri eski bölüm damgasını almıştı; onlar da yeni bölüme geçer.
+        for (const [img, state] of watcher.states)
+          if (img.isConnected && Memory.joinsNewChapter(img.getBoundingClientRect(), completedElements.has(img))) chapterOf.set(state, scope.chapter);
         memory.clear();
         stitchCache.clear();
         pipeline.resumable.clear();

@@ -107,5 +107,12 @@
       return epoch === this.epoch && !signal.aborted ? this.collect(order(), img, depth, false, exclude) : [];
     }
   }
-  root.MangaFlowMemory = { scope, merge, ChapterMemory };
+  // Adres bölüm değiştirdiğinde, değişiklikten önce eklenmiş görsellerden hangisinin yeni bölüme ait olduğunu söyler.
+  // Sonsuz kaydırmalı okuyucular sonraki bölümü önceden ekler, bazı okuyucular da önce içeriği sonra adresi günceller.
+  // Henüz çevrilmemiş, gizli olmayan ve görünür alanda ya da altında duran görsel yeni bölümdendir; yukarıda kalan
+  // veya gizlenmiş önceki bölüm görselleri eski bölümde kalır.
+  function joinsNewChapter(rect, done) {
+    return !done && !!rect && rect.height > 0 && rect.width > 0 && rect.bottom > 0;
+  }
+  root.MangaFlowMemory = { scope, merge, ChapterMemory, joinsNewChapter };
 })(globalThis);

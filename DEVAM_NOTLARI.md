@@ -1,5 +1,6 @@
 # Yayımlanmamış değişiklikler
 
+- Sayfa yenilenmeden bölüm değiştiren okuyucularda (sonsuz kaydırma veya önce içeriği sonra adresi güncelleyen siteler) yeni bölümün görselleri artık çevrilir. Önceden adres değişmeden eklenen görseller eski bölümde sayılıyor ve hiç çevrilmiyordu.
 - OCR ve yerel çeviri kuyruğunda her istek, bekleme dahil en fazla 4,5 dakika sürer. Kuyrukta çok bekleyen görsel "meşgul" döner ve birazdan yeniden denenir; uzun OCR sürerken arka plan canlı tutulur. Önceden kuyruk uzayınca Chrome arka planı 5 dakikada kapatıyor, bekleyen bütün görseller hata veriyordu.
 - Ollama ve Claude istekleri artık akışlı (stream) gelir ve servis çalışanı uzun çeviri sürerken her 20 saniyede bir canlı tutulur. Önceden yanıt 30 saniyeden uzun sürünce Chrome arka planı kapatabiliyor, çeviri yarıda kalıyordu. Claude akışı yarıda koparsa o ana kadarki kullanım yine sayaca yazılır ve hata açıkça gösterilir.
 - 24 MB görsel sınırı artık indirme sırasında uygulanır. Sunucu boyut bildirmese ya da yanlış bildirse de sınır aşıldığı anda indirme kesilir; çok büyük bir görsel önce tamamen belleğe indirilmez.
