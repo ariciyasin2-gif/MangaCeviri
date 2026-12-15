@@ -3,6 +3,16 @@ const scope={URL,console};vm.runInNewContext(fs.readFileSync(path.join(__dirname
 const tests=[];async function test(name,fn){await fn();tests.push({name,status:'geçti'});console.log('PASS',name);}
 (async()=>{
 const request={balloons:[{id:'a',text:'Jinwoo, stay behind me! We have 3 minutes.'},{id:'b',text:'I will protect the shadow army.'}],glossary:{Jinwoo:'Jinwoo','shadow army':'gölge ordusu'}};
+await test('Görsel 24 MB sınırı indirme bitmeden uygulanır',async()=>{
+ const small=new Response(new Uint8Array([1,2,3]));assert.deepEqual([...await C.readLimited(small,10)],[1,2,3]);
+ let pulled=0,cancelled=false;
+ const endless=new Response(new ReadableStream({pull(c){pulled++;c.enqueue(new Uint8Array(4));},cancel(){cancelled=true;}}));
+ await assert.rejects(()=>C.readLimited(endless,10),e=>e.tooLarge&&/sınırını aşıyor/.test(e.message));
+ assert.ok(cancelled);assert.ok(pulled<=4);
+ const declared=new Response(new Uint8Array(4),{headers:{'content-length':'999'}});
+ await assert.rejects(()=>C.readLimited(declared,10),e=>e.tooLarge);
+ assert.equal(C.IMAGE_LIMIT,24*1024*1024);
+});
 await test('Sözlükte kaydedilemeyecek satır açıklanır, geçerli sözlük sessiz kalır',()=>{
  assert.equal(C.glossaryProblem('Jinwoo = Jinwoo\nshadow army = gölge ordusu\n\n'),'');
  assert.equal(C.glossaryProblem(''),'');
@@ -30,7 +40,7 @@ const {OllamaClient}=await import('../ollama-client.js');let calls=0;
 await test('Ollama kapalıyken hiçbir HTTP çağrısı yapılmaz',async()=>{const client=new OllamaClient(async()=>{calls++;throw Error('Unexpected');});await assert.rejects(()=>client.describe({}),/kapalı/);assert.equal(calls,0);});
 await test('Varsayılan fetch global alıcıyı korur (Chrome Illegal invocation regresyonu)',async()=>{const original=globalThis.fetch;try{globalThis.fetch=function(){assert.equal(this,globalThis);return Promise.resolve(Response.json({models:[{name:'translategemma:4b',digest:'a'.repeat(64)}]}));};const client=new OllamaClient();const engine=await client.describe({ollamaEnabled:true});assert.equal(engine.model,'translategemma:4b');}finally{globalThis.fetch=original;}});
 await test('Ollama yoksa anlaşılır hata, 403 ise dar CORS yönlendirmesi',async()=>{const o={ollamaEnabled:true};await assert.rejects(()=>new OllamaClient(async()=>{throw Error('ECONNREFUSED');}).describe(o),/Ollama bağlantısı/);await assert.rejects(()=>new OllamaClient(async()=>new Response('',{status:403})).describe(o),/OLLAMA_ORIGINS/);});
-await test('TranslateGemma toplu isteği, bozuk satırın tek başına yenilenmesi ve model özeti (protokol testi)',async()=>{const digest='a'.repeat(64),o={translationMode:'ollama',ollamaEnabled:true},sent=[];const client=new OllamaClient(async(url,init)=>{if(url.endsWith('/api/tags'))return Response.json({models:[{name:'translategemma:4b',digest}]});const body=JSON.parse(init.body);sent.push(body);return Response.json({done:true,message:{content:sent.length===1?'Jinwoo, arkamda kal! 3 dakikamız var.\nOrdu korunacak.':'gölge ordusu korunacak.'},load_duration:1000000});});const engine=await client.describe(o);assert.ok(engine.version.startsWith(digest));const r=await client.translate(request,o,undefined,engine);assert.equal(r.translations.length,2);assert.equal(sent[0].stream,false);assert.equal(sent[0].options.temperature,0);assert.ok(sent.length>=2,'geçersiz satır yeniden istenir');await assert.rejects(()=>client.translate(request,o,undefined,{version:'b'.repeat(64)}),/sürümü değişti/);});
+await test('TranslateGemma toplu isteği, bozuk satırın tek başına yenilenmesi ve model özeti (protokol testi)',async()=>{const digest='a'.repeat(64),o={translationMode:'ollama',ollamaEnabled:true},sent=[];const client=new OllamaClient(async(url,init)=>{if(url.endsWith('/api/tags'))return Response.json({models:[{name:'translategemma:4b',digest}]});const body=JSON.parse(init.body);sent.push(body);return Response.json({done:true,message:{content:sent.length===1?'Jinwoo, arkamda kal! 3 dakikamız var.\nOrdu korunacak.':'gölge ordusu korunacak.'},load_duration:1000000});});const engine=await client.describe(o);assert.ok(engine.version.startsWith(digest));const r=await client.translate(request,o,undefined,engine);assert.equal(r.translations.length,2);assert.equal(sent[0].stream,true);assert.equal(sent[0].options.temperature,0);assert.ok(sent.length>=2,'geçersiz satır yeniden istenir');await assert.rejects(()=>client.translate(request,o,undefined,{version:'b'.repeat(64)}),/sürümü değişti/);});
 await test('BÜYÜK HARF manga metni cümle düzenine çevrilir, OCR artıkları temizlenir',()=>{
 assert.equal(C.prepareSource('HEY, ARE YOU OKAY? YOU LOOK PALE.'),'Hey, are you okay? You look pale.');
 assert.equal(C.prepareSource("| CAN'T BELIEVE l CAME BACK. G0 AWAY ~"),"I can't believe I came back. Go away");
