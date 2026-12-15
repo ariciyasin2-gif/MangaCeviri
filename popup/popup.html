@@ -127,6 +127,8 @@
             <select id="claudeModel"><option value="claude-haiku-5-5">Haiku 5.5 (hızlı, ucuz, önerilen)</option><option value="claude-sonnet-5-5">Sonnet 5.5 (daha iyi, ~20 kat pahalı)</option><option value="claude-opus-5-5">Opus 5.5 (en iyi, ~40 kat pahalı)</option></select>
           </label>
           <div class="row"><button id="saveClaude" class="btn primary">Kaydet ve sına</button><button id="removeClaude" class="btn ghost danger">Anahtarı sil</button></div>
+          <div class="usage"><p id="claudeUsage" class="note" aria-live="polite">Henüz ücretli Claude isteği yok.</p><button id="resetClaudeUsage" class="btn ghost" type="button">Sayacı sıfırla</button></div>
+          <p class="note">Sayaç, bu eklentinin gönderdiği isteklerin token sayısını Anthropic liste fiyatıyla hesaplar. Yaklaşık bir değerdir; kesin tutarı Claude Console'daki faturanızda görürsünüz.</p>
           <p id="claudeNote" class="note info" aria-live="polite">Anahtar almak için console.anthropic.com adresinde hesap açın, bakiye yükleyin ve API Keys bölümünden anahtar oluşturun.</p>
         </div>
         <label class="toggle"><span>TranslateGemma 4B<small>Deneysel · yerel Ollama ile, yavaş</small></span><input type="checkbox" id="gemmaEnabled" class="switch" /></label>
