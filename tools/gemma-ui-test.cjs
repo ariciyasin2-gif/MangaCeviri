@@ -1,5 +1,14 @@
 // Tamamen sahte Chrome API'si: gerçek anahtar okunmaz, dış servise istek gitmez.
 const {chromium}=require('playwright'),fs=require('fs'),path=require('path'),assert=require('assert/strict');
+// popup.js bir ES modülüdür ve sayfa about:blank'tır; içe aktardığı dosyalar tek klasik betikte birleştirilir.
+// Anahtar deposu, anahtarı yalnızca bellekte tutan sahte bir depoyla değiştirilir (window.fakeClaudeKey).
+const strip=code=>code.replace(/^import .*;$/gm,'').replace(/^export (?=const |function |class |async )/gm,'');
+const fakeKeyStore=`const LEGACY_CLAUDE_KEY='mangaflow.claudeKey',CLAUDE_KEY_VERIFIED='mangaflow.claudeKeyVerified';
+const claudeKeys={get:async()=>window.fakeClaudeKey,set:async key=>{window.fakeClaudeKey=key;},remove:async()=>{delete window.fakeClaudeKey;await chrome.storage.local.remove([LEGACY_CLAUDE_KEY,CLAUDE_KEY_VERIFIED]);}};
+`;
+const read=f=>fs.readFileSync(path.join(__dirname,'..',f),'utf8');
+const popupScript="(()=>{'use strict';\n"+strip(read('claude-usage.js'))+fakeKeyStore+strip(read('popup.js'))+'\n})();';
+new (require('vm').Script)(popupScript);
 (async()=>{const browser=await chromium.launch({headless:true});try{const page=await browser.newPage({viewport:{width:460,height:1000}});
  await page.setContent(fs.readFileSync(path.join(__dirname,'../popup/popup.html'),'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/g,'').replace(/<link[^>]*>/g,''));
  await page.addStyleTag({path:path.join(__dirname,'../assets/popup.css')});
@@ -40,7 +49,10 @@ const {chromium}=require('playwright'),fs=require('fs'),path=require('path'),ass
    }}
   };
  });
- for(const f of ['translation-contract.js','chrome-translator.js','popup.js'])await page.addScriptTag({path:path.join(__dirname,'..',f)});
+ for(const f of ['translation-contract.js','chrome-translator.js'])await page.addScriptTag({path:path.join(__dirname,'..',f)});
+ await page.addScriptTag({content:popupScript});
+ const savedKey=()=>page.evaluate(()=>window.fakeClaudeKey);
+ const keyInLocal=key=>page.evaluate(async key=>JSON.stringify(await chrome.storage.local.get(null)).includes(key),key);
  const button=page.locator('#toggleGemma');await button.waitFor();await page.waitForFunction(()=>document.querySelector('#controls').hidden===false);
  const power=page.locator('#globalToggle');
  assert.equal(await power.getAttribute('aria-pressed'),'true');
@@ -126,18 +138,19 @@ const {chromium}=require('playwright'),fs=require('fs'),path=require('path'),ass
  await page.locator('#claudeKey').fill(fakeKey);await page.locator('#saveClaude').click();
  await page.waitForFunction(()=>document.querySelector('#claudeNote').textContent.includes('doğrulanamadı'));
  assert.equal(await mode.inputValue(),'claude');assert.ok(!(await page.locator('#claudeNote').innerText()).includes('Claude hazır'));
- assert.equal(await page.evaluate(async()=>Object.hasOwn(await chrome.storage.local.get('mangaflow.claudeKey'),'mangaflow.claudeKey')),false);
- await page.evaluate(async()=>chrome.storage.local.set({'mangaflow.claudeKey':'sk-ant-old-key-preserved'}));
+ assert.equal(await savedKey(),undefined);
+ await page.evaluate(()=>{window.fakeClaudeKey='sk-ant-old-key-preserved';});
  await page.locator('#claudeKey').fill(fakeKey+'new');await page.locator('#saveClaude').click();
  await page.waitForFunction(()=>document.querySelector('#claudeNote').textContent.includes('kayıtlı anahtar korunuyor'));
- assert.equal(await page.evaluate(async()=>(await chrome.storage.local.get('mangaflow.claudeKey'))['mangaflow.claudeKey']),'sk-ant-old-key-preserved');
+ assert.equal(await savedKey(),'sk-ant-old-key-preserved');
  await page.locator('#claudeKey').fill(fakeKey);
  console.log('PASS Claude sınaması başarısız olunca yeni anahtar kaydedilmez ve OPUS sessizce seçilmez.');
 
  await page.evaluate(()=>window.failClaudeProbe=false);await page.locator('#saveClaude').click();await page.waitForFunction(()=>document.querySelector('#claudeNote').textContent.includes('Claude hazır'));
  assert.equal(await mode.inputValue(),'claude');await page.screenshot({path:path.join(__dirname,'gemma-ui-on.png'),fullPage:true});
- assert.equal(await page.evaluate(async()=>Object.hasOwn(await chrome.storage.local.get('mangaflow.claudeKey'),'mangaflow.claudeKey')),true);
- console.log('PASS Kaydedilmiş sahte anahtarla başarılı sınama Claude motorunu seçer.');
+ assert.equal(await savedKey(),fakeKey);assert.equal(await keyInLocal(fakeKey),false);
+ assert.ok(await page.evaluate(async()=>(await chrome.storage.local.get('mangaflow.claudeKeyVerified'))['mangaflow.claudeKeyVerified']>0));
+ console.log('PASS Kaydedilmiş sahte anahtarla başarılı sınama Claude motorunu seçer; anahtar chrome.storage.local içine yazılmaz.');
 
  await page.evaluate(()=>window.holdProbe=true);
  await page.locator('#claudeKey').fill(fakeKey+'late');
@@ -147,7 +160,7 @@ const {chromium}=require('playwright'),fs=require('fs'),path=require('path'),ass
  await page.evaluate(()=>{window.holdProbe=false;window.releaseProbe();});
  await page.waitForFunction(()=>!document.querySelector('#saveClaude').disabled);
  assert.equal(await mode.inputValue(),'opus');
- assert.equal(await page.evaluate(async()=>(await chrome.storage.local.get('mangaflow.claudeKey'))['mangaflow.claudeKey']),fakeKey);
+ assert.equal(await savedKey(),fakeKey);
  await mode.selectOption('claude');
  console.log('PASS Geç gelen sınama sonucu OPUS seçimini veya anahtarı değiştirmedi.');
  await page.locator('summary').filter({hasText:'Bölüm hafızası'}).click();
@@ -176,7 +189,7 @@ const {chromium}=require('playwright'),fs=require('fs'),path=require('path'),ass
  await mode.selectOption('claude');await page.waitForFunction(()=>!document.querySelector('#claudeBox').hidden);
  await page.evaluate(()=>window.allowPermission=false);await page.locator('#claudeKey').fill(fakeKey);const probesBefore=await page.evaluate(()=>window.claudeProbeCount);
  await page.locator('#saveClaude').click();await page.waitForFunction(()=>document.querySelector('#claudeNote').textContent.includes('verilmedi'));
- assert.equal(await page.evaluate(async()=>Object.hasOwn(await chrome.storage.local.get('mangaflow.claudeKey'),'mangaflow.claudeKey')),false);
+ assert.equal(await savedKey(),undefined);
  assert.equal(await page.evaluate(()=>window.claudeProbeCount),probesBefore);
  console.log('PASS Erişim izni reddedilirse anahtar saklanmaz ve sınama yapılmaz.');
  await page.evaluate(()=>document.querySelector('#activate').click());

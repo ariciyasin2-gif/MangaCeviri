@@ -1,6 +1,7 @@
 # Yayımlanmamış değişiklikler
 
 - Claude ayarlarında **harcama sayacı** var. Eklentinin gönderdiği her ücretli Claude isteğinin giriş ve çıkış token sayısı toplanır ve Anthropic liste fiyatıyla yaklaşık dolar karşılığı gösterilir. Kesilen veya reddedilen yanıtlar da ücretlendirildiği için sayılır. **Sayacı sıfırla** ile yeni bir dönem başlatılabilir. Kesin tutar Claude Console faturasındadır.
+- Claude API anahtarı artık `chrome.storage.local`'da değil, eklentinin kendi kökenindeki ayrı bir IndexedDB deposunda (`claude-key-store.js`) tutulur. `chrome.storage.local` okuma sitelerindeki içerik betiklerine de açıktı ve değişiklik olayları anahtarı o sekmelere taşıyordu. Eski sürümden kalan anahtar güncellemeden sonra ve ilk okumada bir kez taşınır ve eski yerinden silinir. Sitelere yalnızca gizli olmayan "doğrulandı" zaman damgası görünür.
 
 # Manga Çeviri 0.5.1
 
