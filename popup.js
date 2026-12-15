@@ -301,19 +301,19 @@ async function prepareChrome(){if(!chromeTranslator||preparing)return;preparing=
  catch(e){preparing=false;await updateChromeStatus().catch(()=>{});$('chromeNote').textContent='Chrome çevirisi hazırlanamadı: '+(e.message||e)+' OPUS-MT kullanılmaya devam eder.';}}
 // TranslateGemma anahtarı: motor ancak Ollama ve model hazırsa değişir; kapatınca önceki motora (Chrome/OPUS) dönülür.
 let gemmaBusy=false;
-async function toggleGemma(on,mode='ollama'){if(gemmaBusy)return;gemmaBusy=true;$('translationMode').disabled=true;const box=$('gemmaEnabled'),note=$('gemmaNote');box.disabled=true;let before=null;
+async function toggleGemma(on,mode='ollama'){if(gemmaBusy)return;gemmaBusy=true;$('translationMode').disabled=true;const box=$('gemmaEnabled'),note=$('gemmaNote');box.disabled=true;
  try{
   if(!on){const s=await loadSettings();const mode=['chrome','claude'].includes(s.modeBeforeGemma)?s.modeBeforeGemma:'opus';if(!await change({ollamaEnabled:false,translationMode:mode}))throw Error('Motor ayarı kaydedilemedi.');note.textContent='TranslateGemma kapalı. '+ENGINE_NAMES[mode]+' kullanılıyor.';return;}
   // İzin isteği kullanıcı tıklamasına bağlıdır; öncesinde await olmamalı.
   const endpoint=globalThis.MangaFlowTranslation.options({ollamaEndpoint:$('ollamaEndpoint').value}).ollamaEndpoint;
   if(!await chrome.permissions.request({origins:[endpoint+'/*']}))throw Error('Yerel Ollama izni verilmedi.');
   note.textContent='Ollama ve TranslateGemma kontrol ediliyor…';
-  const s=await loadSettings();before={ollamaEnabled:s.ollamaEnabled,ollamaEndpoint:s.ollamaEndpoint,translationMode:s.translationMode,modeBeforeGemma:s.modeBeforeGemma};
-  await saveSettings({ollamaEnabled:true,ollamaEndpoint:endpoint});
-  const r=await chrome.runtime.sendMessage({type:'ollamaProbe'});if(!r?.ok)throw Error(r?.error||'Ollama yanıt vermedi.');
-  if(!await change({translationMode:mode,modeBeforeGemma:['hybrid','ollama'].includes(s.translationMode)?s.modeBeforeGemma:['chrome','claude'].includes(s.translationMode)?s.translationMode:'opus'}))throw Error('Motor ayarı kaydedilemedi.');before=null;
+  // Sınama ayar kaydetmeden yapılır; başarısız denemede okuyucu sekmeleri sıfırlanmaz.
+  const s=await loadSettings();
+  const r=await chrome.runtime.sendMessage({type:'ollamaProbe',endpoint});if(!r?.ok)throw Error(r?.error||'Ollama yanıt vermedi.');
+  if(!await change({ollamaEnabled:true,ollamaEndpoint:endpoint,translationMode:mode,modeBeforeGemma:['hybrid','ollama'].includes(s.translationMode)?s.modeBeforeGemma:['chrome','claude'].includes(s.translationMode)?s.translationMode:'opus'}))throw Error('Motor ayarı kaydedilemedi.');
   note.textContent=mode==='hybrid'?'Hibrit mod açık. İlk inceleme sırasında TranslateGemma yüklenir.':'TranslateGemma açık. İlk çeviride model belleğe yüklenir; bu biraz sürebilir.';
- }catch(e){if(before)await saveSettings(before).catch(()=>{});note.textContent='TranslateGemma açılamadı: '+(e.message||e)+' Önceki çeviri motoru korunuyor.';}
+ }catch(e){note.textContent='TranslateGemma açılamadı: '+(e.message||e)+' Önceki çeviri motoru korunuyor.';}
  finally{gemmaBusy=false;box.disabled=false;$('translationMode').disabled=false;renderTranslationSettings(await loadSettings());}}
 // Ollama kapatılınca yalnızca Ollama modu OPUS'a döner; Chrome/OPUS seçimi korunur.
 const CLAUDE_KEY='mangaflow.claudeKey',CLAUDE_ORIGIN='https://api.anthropic.com/*';
@@ -364,7 +364,8 @@ async function saveClaude(){
     $('saveClaude').disabled=false;
   }
 }
-async function removeClaude(){cancelProbe();await chrome.storage.local.remove(CLAUDE_KEY);await renderClaudeKey();await change({translationMode:'opus'});$('claudeNote').textContent='Anahtar silindi; OPUS-MT kullanılıyor.';}
+// Anahtar silinince yalnızca Claude modu OPUS'a döner; hibrit, Gemma veya Chrome seçimi korunur.
+async function removeClaude(){cancelProbe();await chrome.storage.local.remove([CLAUDE_KEY,CLAUDE_KEY_VERIFIED]);await renderClaudeKey();const s=await loadSettings();if(s.translationMode==='claude'){await change({translationMode:'opus'});$('claudeNote').textContent='Anahtar silindi; OPUS-MT kullanılıyor.';}else $('claudeNote').textContent='Anahtar silindi. Çeviri motorun değişmedi.';}
 async function modeWithoutOllama(){const m=(await loadSettings()).translationMode;return ['ollama','hybrid'].includes(m)?'opus':m;}
 async function init() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
