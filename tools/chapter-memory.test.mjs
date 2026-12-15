@@ -91,3 +91,14 @@ test('Elle düzeltilen balon bölüm hafızasına ve Claude bağlamına girmez',
   assert.deepEqual(pairs.map(p=>p.tr),['Onu bul 1','Onu bul 3']);
   assert.ok(!pairs.some(p=>p.tr.includes('Kullanıcının')));
 });
+
+test('Adres değişmeden eklenen yeni bölüm görseli yeni bölüme geçer, yukarıda kalan ve gizli eski görsel geçmez',()=>{
+  const {joinsNewChapter}=globalThis.MangaFlowMemory;
+  const rect=(top,height=800,width=700)=>({top,bottom:top+height,height,width});
+  assert.equal(joinsNewChapter(rect(100),false),true,'görünür alandaki görsel');
+  assert.equal(joinsNewChapter(rect(3000),false),true,'aşağıda önceden eklenmiş sonraki bölüm');
+  assert.equal(joinsNewChapter(rect(-2000),false),false,'yukarıda kalmış önceki bölüm');
+  assert.equal(joinsNewChapter(rect(100,0,0),false),false,'gizlenmiş önceki bölüm');
+  assert.equal(joinsNewChapter(rect(100),true),false,'çevrilmiş görsel yeniden damgalanmaz');
+  assert.equal(joinsNewChapter(null,false),false);
+});
