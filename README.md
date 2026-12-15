@@ -90,7 +90,7 @@ Menüde **Çeviri motoru → Claude (kendi API anahtarınla)** seçilebilir. Cla
 2. **API Keys** bölümünden anahtar oluşturun, Manga Çeviri menüsündeki alana yapıştırıp **Kaydet ve sına**'ya tıklayın.
 3. Modeli menüden seçin. Maliyet model, metin ve görsel miktarına bağlıdır.
 
-Bu mod açıkken balon metinleri ve balonların kırpılmış görüntüleri Anthropic'e gönderilir. API anahtarını Manga Çeviri ayarlarına girin. Claude hata verirse OPUS-MT ancak **OPUS-MT'ye dönüşe izin ver** seçiliyken devreye girer.
+Bu mod açıkken balon metinleri ve balonların kırpılmış görüntüleri Anthropic'e gönderilir. API anahtarını Manga Çeviri ayarlarına girin. Anahtar, okuma sitelerinde çalışan betiklerin erişemediği, yalnızca eklenti menüsünün ve arka plan çalışanının okuyabildiği ayrı bir depoda saklanır. Claude hata verirse OPUS-MT ancak **OPUS-MT'ye dönüşe izin ver** seçiliyken devreye girer.
 
 Görseller başka bir alan adından geliyorsa menüde **Görsel sunucusuna izin ver ve çevir** düğmesi çıkar. 8 GB RAM yeterlidir; okurken gereksiz sekmeleri kapatmak akıcılığı artırır.
 

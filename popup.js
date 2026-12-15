@@ -1,4 +1,5 @@
 import {CLAUDE_USAGE_KEY,usageSummary} from './claude-usage.js';
+import {claudeKeys,CLAUDE_KEY_VERIFIED,LEGACY_CLAUDE_KEY} from './claude-key-store.js';
 (function polyfill() {
   const relList = document.createElement("link").relList;
   if (relList && relList.supports && relList.supports("modulepreload")) {
@@ -320,11 +321,11 @@ async function toggleGemma(on,mode='ollama'){if(gemmaBusy)return;gemmaBusy=true;
  }catch(e){note.textContent='TranslateGemma açılamadı: '+(e.message||e)+' Önceki çeviri motoru korunuyor.';}
  finally{gemmaBusy=false;box.disabled=false;$('translationMode').disabled=false;renderTranslationSettings(await loadSettings());}}
 // Ollama kapatılınca yalnızca Ollama modu OPUS'a döner; Chrome/OPUS seçimi korunur.
-const CLAUDE_KEY='mangaflow.claudeKey',CLAUDE_ORIGIN='https://api.anthropic.com/*';
+const CLAUDE_ORIGIN='https://api.anthropic.com/*';
 async function renderClaudeUsage(){$('claudeUsage').textContent=usageSummary((await chrome.storage.local.get(CLAUDE_USAGE_KEY))[CLAUDE_USAGE_KEY]);}
 async function resetClaudeUsage(){const r=await chrome.runtime.sendMessage({type:'claudeUsageReset'}).catch(e=>({ok:false,error:e.message}));if(!r?.ok)$('claudeUsage').textContent=r?.error||'Sayaç sıfırlanamadı.';else await renderClaudeUsage();}
-const CLAUDE_KEY_VERIFIED='mangaflow.claudeKeyVerified';
-async function renderClaudeKey(){const key=(await chrome.storage.local.get(CLAUDE_KEY))[CLAUDE_KEY];$('claudeKey').value='';$('claudeKey').placeholder=key?'Kayıtlı: sk-ant-…'+key.slice(-4):'sk-ant-...';$('removeClaude').disabled=!key;return key;}
+// Anahtar chrome.storage.local'da değil, eklentiye özel depoda durur (claude-key-store.js).
+async function renderClaudeKey(){const key=await claudeKeys.get();$('claudeKey').value='';$('claudeKey').placeholder=key?'Kayıtlı: sk-ant-…'+key.slice(-4):'sk-ant-...';$('removeClaude').disabled=!key;return key;}
 let probeRevision=0, probing=false;
 function cancelProbe() { if (probing) probeRevision++; }
 async function saveClaude(){
@@ -339,19 +340,20 @@ async function saveClaude(){
     if(typed&&!/^sk-ant-[A-Za-z0-9_-]{20,}$/.test(typed)){note.textContent='Bu bir Claude API anahtarına benzemiyor (sk-ant- ile başlamalı).';return;}
     if(!await chrome.permissions.request({origins:[CLAUDE_ORIGIN]})){note.textContent='Claude API için erişim izni verilmedi.';return;}
     await settingsWrite;
-    const before=await chrome.storage.local.get([CLAUDE_KEY,KEY,ENABLED_KEY]);
+    const before=await chrome.storage.local.get([KEY,ENABLED_KEY]),beforeKey=await claudeKeys.get();
     if(!current()||before[ENABLED_KEY]===false)return;
-    if(!typed&&!before[CLAUDE_KEY]){note.textContent='Önce API anahtarını yapıştırın.';return;}
+    if(!typed&&!beforeKey){note.textContent='Önce API anahtarını yapıştırın.';return;}
     note.textContent='Claude bağlantısı sınanıyor…';
     const r=await chrome.runtime.sendMessage({type:'claudeProbe',key:typed||undefined,model});
     if(!current())return;
     if(!r?.ok||!r.result?.sample)throw Error(r?.error||'Claude kullanılabilir bir çeviri döndürmedi.');
     const save=settingsWrite.then(async()=>{
-      const live=await chrome.storage.local.get([CLAUDE_KEY,KEY,ENABLED_KEY]);
-      if(!current()||live[ENABLED_KEY]===false||live[CLAUDE_KEY]!==before[CLAUDE_KEY]||
+      const live=await chrome.storage.local.get([KEY,ENABLED_KEY]);
+      if(!current()||live[ENABLED_KEY]===false||await claudeKeys.get()!==beforeKey||
           JSON.stringify(live[KEY])!==JSON.stringify(before[KEY]))return;
       const next=sanitizeSettings({...live[KEY],translationMode:'claude',ollamaEnabled:false,claudeModel:r.result.model});
-      await chrome.storage.local.set({[CLAUDE_KEY]:typed||before[CLAUDE_KEY],[CLAUDE_KEY_VERIFIED]:Date.now(),[KEY]:next});
+      if(typed)await claudeKeys.set(typed);
+      await chrome.storage.local.set({[CLAUDE_KEY_VERIFIED]:Date.now(),[KEY]:next});
       return next;
     });
     settingsWrite=save.catch(()=>{});
@@ -369,7 +371,7 @@ async function saveClaude(){
   }
 }
 // Anahtar silinince yalnızca Claude modu OPUS'a döner; hibrit, Gemma veya Chrome seçimi korunur.
-async function removeClaude(){cancelProbe();await chrome.storage.local.remove([CLAUDE_KEY,CLAUDE_KEY_VERIFIED]);await renderClaudeKey();const s=await loadSettings();if(s.translationMode==='claude'){await change({translationMode:'opus'});$('claudeNote').textContent='Anahtar silindi; OPUS-MT kullanılıyor.';}else $('claudeNote').textContent='Anahtar silindi. Çeviri motorun değişmedi.';}
+async function removeClaude(){cancelProbe();await claudeKeys.remove();await renderClaudeKey();const s=await loadSettings();if(s.translationMode==='claude'){await change({translationMode:'opus'});$('claudeNote').textContent='Anahtar silindi; OPUS-MT kullanılıyor.';}else $('claudeNote').textContent='Anahtar silindi. Çeviri motorun değişmedi.';}
 async function modeWithoutOllama(){const m=(await loadSettings()).translationMode;return ['ollama','hybrid'].includes(m)?'opus':m;}
 async function init() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -378,7 +380,7 @@ async function init() {
   for(const id of ['translationMode','claudeModel','gemmaEnabled'])$(id).addEventListener('change',cancelProbe);
   $('claudeKey').addEventListener('input',cancelProbe);
   chrome.storage.onChanged.addListener((changes, area) => {
-    if(area==='local'&&(changes[CLAUDE_KEY]||changes[KEY]||changes[ENABLED_KEY]))cancelProbe();
+    if(area==='local'&&(changes[LEGACY_CLAUDE_KEY]||changes[CLAUDE_KEY_VERIFIED]||changes[KEY]||changes[ENABLED_KEY]))cancelProbe();
     if (area !== "local" || !changes[ENABLED_KEY]) return;
     globalEnabled = changes[ENABLED_KEY].newValue !== false;
     renderGlobalState();

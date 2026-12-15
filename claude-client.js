@@ -1,7 +1,6 @@
 import './translation-contract.js';
 const C = globalThis.MangaFlowTranslation;
-// İsteğe bağlı Claude API çevirisi. Anahtar yalnızca servis çalışanında okunur; içerik betiğine ve durum bilgisine hiç girmez.
-export const CLAUDE_KEY = 'mangaflow.claudeKey';
+// İsteğe bağlı Claude API çevirisi. Anahtar yalnızca servis çalışanında okunur (claude-key-store.js); içerik betiğine ve durum bilgisine hiç girmez.
 const ENDPOINT = 'https://api.anthropic.com/v1/messages';
 const SYSTEM = `You translate English manga, manhwa and webtoon speech balloons into natural, spoken Turkish.
 
