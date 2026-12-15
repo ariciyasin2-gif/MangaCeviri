@@ -3,6 +3,7 @@ import './translation-contract.js';
 import './manga-fonts.js';
 import {OllamaClient} from './ollama-client.js';
 import {ClaudeClient,CLAUDE_KEY,engineFor} from './claude-client.js';
+import {CLAUDE_USAGE_KEY,addUsage,emptyUsage} from './claude-usage.js';
 const ENABLED_KEY = 'mangaflow.enabled';
 const CONTENT_SCRIPTS = ['english-words.js','translation-contract.js','chrome-translator.js','manga-fonts.js','font-matcher.js','overlay-renderer.js','hybrid-translator.js','chapter-memory.js','content-store.js','content.js'];
 const PAUSED = 'Manga Çeviri kapalı.';
@@ -237,7 +238,23 @@ const result=m.type==='ollamaProbe'||m.operation==='describe'?await ollamaClient
 })().then(reply).catch(e=>reply({ok:false,error:e.message||String(e)}));return true;});
 
 // İsteğe bağlı Claude API çevirisi: anahtar yalnızca burada okunur; içerik betiği yalnızca metin ve balon kırpıntılarını gönderir.
-const claudeClient=new ClaudeClient(),claudeJobs=new Map();
+// Harcama sayacı: her ücretli yanıtın token sayısı sırayla toplanır; eşzamanlı yanıtlar birbirinin kaydını ezmez.
+let usageLane=Promise.resolve();
+function updateUsage(next) {
+  const pending=usageLane.then(async () => {
+    const total=(await chrome.storage.local.get(CLAUDE_USAGE_KEY))[CLAUDE_USAGE_KEY];
+    await chrome.storage.local.set({[CLAUDE_USAGE_KEY]:next(total)});
+  });
+  usageLane=pending.catch(error=>console.warn('Claude harcama sayacı güncellenemedi',error?.name));
+  return pending;
+}
+const claudeClient=new ClaudeClient(undefined,(model,usage)=>void updateUsage(total=>addUsage(total,model,usage)).catch(()=>{})),claudeJobs=new Map();
+chrome.runtime.onMessage.addListener((m,s,reply) => {
+  if (m.type!=='claudeUsageReset') return false;
+  if (s.id!==chrome.runtime.id || s.url?.split(/[?#]/)[0]!==chrome.runtime.getURL('popup/popup.html')) { reply({ok:false,error:'Sayaç yalnızca eklenti penceresinden sıfırlanabilir.'}); return false; }
+  updateUsage(()=>emptyUsage()).then(()=>reply({ok:true}),e=>reply({ok:false,error:e.message||String(e)}));
+  return true;
+});
 const CLAUDE_SETTINGS = 'mangaflow.settings';
 const claudeContract = globalThis.MangaFlowTranslation;
 class ClaudeSetupError extends Error {}

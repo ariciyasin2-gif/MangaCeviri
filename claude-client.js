@@ -42,7 +42,7 @@ function friendly(status, message) {
 }
 
 export class ClaudeClient {
-  constructor(fetcher = (...a) => globalThis.fetch(...a)) { this.fetcher = fetcher; this.noFormat = new Set(); }
+  constructor(fetcher = (...a) => globalThis.fetch(...a), onUsage = null) { this.fetcher = fetcher; this.onUsage = onUsage; this.noFormat = new Set(); }
   async call(key, body, signal) {
     const timeout = AbortSignal.timeout(90000);
     let response;
@@ -57,6 +57,8 @@ export class ClaudeClient {
     let json; try { json = JSON.parse(text); } catch { json = null; }
     if (!response.ok) { const e = Error(friendly(response.status, json?.error?.message || text.slice(0, 200))); e.status = response.status; e.detail = json?.error?.message || ''; throw e; }
     if (!json) throw Error('Claude geçerli yanıt döndürmedi.');
+    // Kesilen veya reddedilen yanıt da ücretlendirilir; kullanım hata kontrolünden önce bildirilir.
+    if (json.usage && this.onUsage) { try { this.onUsage(body.model, json.usage); } catch {} }
     if (json.stop_reason === 'refusal') throw Error('Claude bu görseli çevirmeyi reddetti.');
     if (json.stop_reason === 'max_tokens') throw Error('Claude çevirisi tamamlanmadan kesildi.');
     return json;

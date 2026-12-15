@@ -53,3 +53,33 @@ test('Claude bağlantı eksikliği geri dönüş izni yokken görünür hata olu
 test('Claude kapalıyken izinsiz OPUS ön yüklemesi yapılmaz',async()=>{
  const no=translator(false);await assert.rejects(()=>no.t.warmup(),/Claude/);assert.ok(!no.calls.includes('engine'));
 });
+
+test('Harcama sayacı ücretli yanıtın kullanımını bildirir; kesilen yanıt da sayılır',async()=>{
+ const seen=[];
+ const ok=new ClaudeClient(async()=>response([{id:'1',text:'Nereye gidiyorsun?'}]),(m,u)=>seen.push([m,u]));
+ await ok.translate('test-credential',model,request);
+ assert.deepEqual(seen,[[model,{input_tokens:20,output_tokens:8}]]);
+ const cut=new ClaudeClient(async()=>Response.json({stop_reason:'max_tokens',content:[],usage:{input_tokens:5,output_tokens:9}}),(m,u)=>seen.push([m,u]));
+ await assert.rejects(()=>cut.translate('test-credential',model,request),/kesildi/);
+ assert.equal(seen.length,2);assert.equal(seen[1][1].output_tokens,9);
+ const failed=new ClaudeClient(async()=>Response.json({error:{message:'invalid x-api-key'}},{status:401}),()=>seen.push('401'));
+ await assert.rejects(()=>failed.translate('test-credential',model,request));
+ assert.equal(seen.length,2);
+ const broken=new ClaudeClient(async()=>response([{id:'1',text:'Nereye gidiyorsun?'}]),()=>{throw Error('sayaç bozuk');});
+ assert.equal((await broken.translate('test-credential',model,request)).translations[0],'Nereye gidiyorsun?');
+});
+
+test('Harcama sayacı liste fiyatıyla toplar ve fiyatsız modeli ayrı sayar',async()=>{
+ const {addUsage,usageCost,usageSummary,emptyUsage}=await import('../claude-usage.js');
+ assert.equal(usageCost('claude-haiku-5-5',{input_tokens:1e6,output_tokens:1e6}),0.6);
+ assert.equal(usageCost('claude-opus-5-5',{input_tokens:1e6,output_tokens:0}),4);
+ assert.ok(Math.abs(usageCost('claude-sonnet-5-5',{input_tokens:0,output_tokens:0,cache_creation_input_tokens:1e6,cache_read_input_tokens:1e6})-2.7)<1e-9);
+ assert.equal(usageCost('bilinmeyen-model',{input_tokens:10}),null);
+ let total=addUsage(undefined,'claude-haiku-5-5',{input_tokens:30000,output_tokens:4000},1000);
+ total=addUsage(total,'bilinmeyen-model',{input_tokens:10,output_tokens:2},2000);
+ assert.equal(total.since,1000);assert.equal(total.requests,2);assert.equal(total.inputTokens,30010);assert.equal(total.outputTokens,4002);assert.equal(total.unpriced,1);
+ assert.ok(Math.abs(total.cost-0.005)<1e-12);
+ assert.equal(addUsage({since:'bozuk'},'claude-haiku-5-5',{input_tokens:-5,output_tokens:'x'},7).requests,1);
+ assert.match(usageSummary(total),/2 istek, 30\.010 giriş ve 4\.002 çıkış tokenı\. Yaklaşık 0,005 \$ \(1 istek fiyatsız modelde\)\./);
+ assert.equal(usageSummary(emptyUsage()),'Henüz ücretli Claude isteği yok.');
+});
