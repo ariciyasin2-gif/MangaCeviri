@@ -1,3 +1,4 @@
+import {CLAUDE_USAGE_KEY,usageSummary} from './claude-usage.js';
 (function polyfill() {
   const relList = document.createElement("link").relList;
   if (relList && relList.supports && relList.supports("modulepreload")) {
@@ -316,6 +317,8 @@ async function toggleGemma(on,mode='ollama'){if(gemmaBusy)return;gemmaBusy=true;
  finally{gemmaBusy=false;box.disabled=false;$('translationMode').disabled=false;renderTranslationSettings(await loadSettings());}}
 // Ollama kapatılınca yalnızca Ollama modu OPUS'a döner; Chrome/OPUS seçimi korunur.
 const CLAUDE_KEY='mangaflow.claudeKey',CLAUDE_ORIGIN='https://api.anthropic.com/*';
+async function renderClaudeUsage(){$('claudeUsage').textContent=usageSummary((await chrome.storage.local.get(CLAUDE_USAGE_KEY))[CLAUDE_USAGE_KEY]);}
+async function resetClaudeUsage(){const r=await chrome.runtime.sendMessage({type:'claudeUsageReset'}).catch(e=>({ok:false,error:e.message}));if(!r?.ok)$('claudeUsage').textContent=r?.error||'Sayaç sıfırlanamadı.';else await renderClaudeUsage();}
 const CLAUDE_KEY_VERIFIED='mangaflow.claudeKeyVerified';
 async function renderClaudeKey(){const key=(await chrome.storage.local.get(CLAUDE_KEY))[CLAUDE_KEY];$('claudeKey').value='';$('claudeKey').placeholder=key?'Kayıtlı: sk-ant-…'+key.slice(-4):'sk-ant-...';$('removeClaude').disabled=!key;return key;}
 let probeRevision=0, probing=false;
@@ -451,6 +454,8 @@ async function init() {
   $('toggleGemma').addEventListener('click',()=>void toggleGemma(!$('gemmaEnabled').checked));
   $('saveClaude').addEventListener('click',()=>void saveClaude());$('removeClaude').addEventListener('click',()=>void removeClaude());
   $('claudeModel').addEventListener('change',e=>void change({claudeModel:e.target.value}));void renderClaudeKey();
+  $('resetClaudeUsage').addEventListener('click',()=>void resetClaudeUsage());void renderClaudeUsage();
+  chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&changes[CLAUDE_USAGE_KEY])void renderClaudeUsage();});
   $('prepareChrome').addEventListener('click',()=>void prepareChrome());
   $('grantNeededBtn').addEventListener('click',()=>void grantMissing());
   renderTranslationSettings(await loadSettings());void updateChromeStatus().catch(()=>{});
