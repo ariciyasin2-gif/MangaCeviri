@@ -1499,6 +1499,7 @@
         try { applySettings(changes[KEY].newValue || {}); }
         catch { applySettings({autoTranslate:false}); onWarning("Geçersiz ayarlar nedeniyle çeviri duraklatıldı."); }
       }
+      // Anahtarın kendisi bu sekmeye hiç gelmez; kayıt ve silme yalnızca zaman damgasıyla ya da eski sürümden taşınırken bildirilir.
       if (changes[CLAUDE_KEY] || changes[CLAUDE_KEY_VERIFIED]) {
         credentialRevision++;
         clearCredentialBlocks();

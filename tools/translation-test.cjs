@@ -13,6 +13,16 @@ await test('Görsel 24 MB sınırı indirme bitmeden uygulanır',async()=>{
  await assert.rejects(()=>C.readLimited(declared,10),e=>e.tooLarge);
  assert.equal(C.IMAGE_LIMIT,24*1024*1024);
 });
+await test('Sözlükte kaydedilemeyecek satır açıklanır, geçerli sözlük sessiz kalır',()=>{
+ assert.equal(C.glossaryProblem('Jinwoo = Jinwoo\nshadow army = gölge ordusu\n\n'),'');
+ assert.equal(C.glossaryProblem(''),'');
+ assert.match(C.glossaryProblem('Suho ='),/boş/);
+ assert.match(C.glossaryProblem('a = '+'x'.repeat(81)),/80 karakter/);
+ assert.match(C.glossaryProblem('Suho = Suho\nsuho = Suho'),/birden fazla/);
+ assert.match(C.glossaryProblem(Array.from({length:65},(_,i)=>'t'+i+' = t'+i).join('\n')),/64 terim.*65/);
+ const ok=Array.from({length:64},(_,i)=>'t'+i+' = t'+i).join('\n');
+ assert.equal(C.glossaryProblem(ok),'');assert.equal(Object.keys(C.glossary(ok)).length,64);
+});
 await test('Ollama adresi yalnızca loopback HTTP kökü olabilir',()=>{for(const address of ['https://remote.example','http://192.168.1.1:11434','http://127.0.0.1.evil.example','http://name:secret@localhost:11434','http://127.0.0.1:11434/api'])assert.throws(()=>C.options({ollamaEndpoint:address}));assert.equal(C.options({}).ollamaEnabled,false);assert.equal(C.options({}).allowOpusFallback,false);});
 await test('Kaldırılan motorların eski ayarları OPUS-MT\'ye taşınır',()=>{const old={ollamaEnabled:true,ollamaModel:'qwen2.5:1.5b'};assert.equal(C.options({translationMode:'webgpu'}).translationMode,'opus');const o=C.options({...old,translationMode:'ollama'});assert.equal(o.translationMode,'opus');assert.equal(o.ollamaEnabled,false);assert.equal(C.options({...old,translationMode:'chrome'}).translationMode,'chrome');const g=C.options({translationMode:'ollama',ollamaEnabled:true,ollamaModel:C.GEMMA_MODEL});assert.equal(g.translationMode,'ollama');assert.equal(g.ollamaEnabled,true);});
 await test('İş parçacığı yalnızca yalıtılmış sayfada artar',()=>{const w=(isolated,cores)=>C.wasmThreads({crossOriginIsolated:isolated,navigator:{hardwareConcurrency:cores}});assert.equal(w(false,16),1);assert.equal(w(true,2),1);assert.equal(w(true,8),2);assert.equal(w(true,32),4);});

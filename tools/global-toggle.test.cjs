@@ -317,6 +317,7 @@ async function main() {
       const stored=await chrome.storage.local.get(key);
       await chrome.storage.local.set({[key]:{...stored[key],...patch}});
     },{key:SETTINGS,patch});
+    // Eski sürümün yazdığı yere yazar; servis çalışanı ilk okumada anahtarı eklentiye özel depoya taşır.
     const setKey = key => worker.evaluate(key=>chrome.storage.local.set({
       'mangaflow.claudeKey':key,
       ...(key==='fixture-valid' ? {'mangaflow.claudeKeyVerified':crypto.randomUUID()} : {})
@@ -336,7 +337,18 @@ async function main() {
     const sendPaused=await channel(paused);
     assert.ok((await sendPaused({type:'clearCache'})).ok);
 
-    await worker.evaluate(()=>chrome.storage.local.remove('mangaflow.claudeKey'));
+    // Anahtar eklentiye özel IndexedDB deposundadır (claude-key-store.js); eski chrome.storage.local yeri de temizlenir.
+    await worker.evaluate(()=>new Promise((resolve,reject)=>{
+      const open=indexedDB.open('mangaceviri-secrets',1);
+      open.onupgradeneeded=()=>open.result.createObjectStore('kv');
+      open.onerror=()=>reject(open.error);
+      open.onsuccess=()=>{
+        const db=open.result,tx=db.transaction('kv','readwrite');
+        tx.objectStore('kv').delete('claudeKey');
+        tx.oncomplete=()=>{db.close();resolve();};
+        tx.onerror=()=>{db.close();reject(tx.error);};
+      };
+    }).then(()=>chrome.storage.local.remove(['mangaflow.claudeKey','mangaflow.claudeKeyVerified'])));
     const missing=await openTab('/comics/missing-key/chapter/1');
     const sendMissing=await channel(missing);
     await waitFor(missing,async()=>{try{return (await sendMissing({type:'getStatus'})).status.failed===1;}catch{return false;}});

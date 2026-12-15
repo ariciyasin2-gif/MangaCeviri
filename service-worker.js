@@ -2,7 +2,8 @@ import './english-words.js';
 import './translation-contract.js';
 import './manga-fonts.js';
 import {OllamaClient} from './ollama-client.js';
-import {ClaudeClient,CLAUDE_KEY,engineFor} from './claude-client.js';
+import {ClaudeClient,engineFor} from './claude-client.js';
+import {claudeKeys} from './claude-key-store.js';
 import {CLAUDE_USAGE_KEY,addUsage,emptyUsage} from './claude-usage.js';
 const ENABLED_KEY = 'mangaflow.enabled';
 const CONTENT_SCRIPTS = ['english-words.js','translation-contract.js','chrome-translator.js','manga-fonts.js','font-matcher.js','overlay-renderer.js','hybrid-translator.js','chapter-memory.js','content-store.js','content.js'];
@@ -192,6 +193,8 @@ chrome.storage.onChanged.addListener((changes,area)=>{
   if(area==='local'&&changes[READER_ORIGINS]) void register();
 });
 chrome.runtime.onInstalled.addListener(()=>void register());
+// Güncellemeden sonra eski sürümün chrome.storage.local'da bıraktığı anahtarı hemen eklentiye özel depoya taşı.
+chrome.runtime.onInstalled.addListener(()=>void claudeKeys.get().catch(()=>{}));
 chrome.runtime.onStartup.addListener(()=>void register());
 const ollamaClient=new OllamaClient(),ollamaJobs=new Map();
 let hybridLane=Promise.resolve();
@@ -259,11 +262,10 @@ const claudeContract = globalThis.MangaFlowTranslation;
 class ClaudeSetupError extends Error {}
 
 async function claudeSetup(probeKey, probeModel, probe = false) {
-  const stored = await chrome.storage.local.get([CLAUDE_SETTINGS,CLAUDE_KEY]);
-  const raw = stored[CLAUDE_SETTINGS] || {};
+  const raw = (await chrome.storage.local.get(CLAUDE_SETTINGS))[CLAUDE_SETTINGS] || {};
   const {translationMode,claudeModel} = claudeContract.options(raw);
   if (!probe && translationMode !== 'claude') throw Error('Claude modu etkin değil.');
-  const key = probeKey || stored[CLAUDE_KEY];
+  const key = probeKey || await claudeKeys.get();
   if (!key) throw new ClaudeSetupError('Bu eklenti kopyasında Claude API anahtarı kayıtlı değil. API anahtarını girip Kaydet ve sına düğmesine basın.');
   if (!await chrome.permissions.contains({origins:['https://api.anthropic.com/*']}))
     throw new ClaudeSetupError('Claude API için erişim izni verilmedi. Kaydet ve sına düğmesiyle izin verin.');
@@ -315,7 +317,7 @@ chrome.runtime.onMessage.addListener((m,s,reply) => {
     const code=e instanceof ClaudeSetupError || e.status===401 || e.status===403 ? 'credential' : undefined;
     if (status) reply({ok:true,result:{ready:false,reason:error,code}});
     else {
-      const stale=code && usedKey && (await chrome.storage.local.get(CLAUDE_KEY).catch(()=>({})))[CLAUDE_KEY]!==usedKey;
+      const stale=code && usedKey && await claudeKeys.get().catch(()=>undefined)!==usedKey;
       reply({ok:false,error,code,stale:!!stale});
     }
   }).finally(() => { if (claudeJobs.get(id)===controller) claudeJobs.delete(id); });
