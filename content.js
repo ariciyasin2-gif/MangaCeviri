@@ -43,6 +43,14 @@
   const Contract=globalThis.MangaFlowTranslation;
   // Offscreen motoru 'chrome' modunu tanımaz: Chrome yerleşik çeviri kullanılamadığında OPUS-MT seçeneğiyle çağrılır.
   function engineOptions(settings){return ['chrome','claude','hybrid'].includes(settings.translationMode)?{...settings,translationMode:'opus'}:settings;}
+  // Offscreen belgesindeki Chrome çevirisi: görsel bırakılınca (iptal) oradaki çeviri de durdurulur.
+  async function offscreenChrome(request,signal){
+    const requestId=crypto.randomUUID(),cancel=()=>void chrome.runtime.sendMessage({type:'chromeTranslator',op:'cancel',requestId}).catch(()=>{});
+    if(signal)abortIfNeeded(signal);
+    signal?.addEventListener('abort',cancel,{once:true});
+    try{const r=await chrome.runtime.sendMessage({type:'chromeTranslator',op:'translate',request,requestId});if(signal)abortIfNeeded(signal);if(!r?.ok)throw Error(r?.error||'Chrome çevirisi yanıt vermedi');return r.result;}
+    finally{signal?.removeEventListener('abort',cancel);}
+  }
   class RealTranslator {constructor(settings,chromeApi=globalThis.MangaFlowChrome){this.settings=settings;this.id={hybrid:'Hibrit · OPUS-MT + TranslateGemma',opus:'OPUS-MT (önerilen)',chrome:'Chrome çevirisi (alternatif)',claude:'Claude API',ollama:'TranslateGemma 4B (deneysel)'}[settings.translationMode];this.version='router-v4';
       if (settings.translationMode==='hybrid') {
         const rpc=async(operation,payload,signal)=>{
@@ -91,7 +99,7 @@
       if(this.hybrid)return this.hybrid.translate(request,this.settings,expected,signal,extra?.draft);
       if(expected?.id==='claude')return this.translateClaude(request,signal,expected,extra,options);
       if(expected?.id!=='chrome')return engine('translate',{request,options,expected},signal);
-      try{if(this.where==='offscreen'){const r=await chrome.runtime.sendMessage({type:'chromeTranslator',op:'translate',request});if(signal)abortIfNeeded(signal);if(!r?.ok)throw Error(r?.error||'Chrome çevirisi yanıt vermedi');return r.result;}
+      try{if(this.where==='offscreen'){return await offscreenChrome(request,signal);}
         return await this.local.translate(request,signal);}
       catch(e){if(signal?.aborted)throw e;this.ready=null;const r=await engine('translate',{request,options},signal);return {...r,warnings:[...(r.warnings||[]),'Chrome yerleşik çeviri bu görselde başarısız oldu; OPUS-MT kullanıldı. '+(e.message||e)]};}}
     /** Claude API: metin ve balon kırpıntıları servis çalışanına gider (anahtar orada); hata olursa görsel OPUS-MT ile çevrilir. */
@@ -120,7 +128,7 @@
       if(status.state!=='available')throw new PermanentError('Hızlı ön çeviri kullanılamıyor: Chrome çevirisi hazır değil. “Chrome çevirisini hazırla” düğmesine tıklayın.');
       return {engine:this.chromeApi.engineInfo(),warnings:[]};}
     async translate(request,signal){if(this.where!=='offscreen')return this.local.translate(request,signal);
-      const r=await chrome.runtime.sendMessage({type:'chromeTranslator',op:'translate',request});if(signal)abortIfNeeded(signal);if(!r?.ok)throw Error(r?.error||'Chrome çevirisi yanıt vermedi');return r.result;}
+      return offscreenChrome(request,signal);}
   }
   class ImageWatcher {
     constructor(opts) {
@@ -784,7 +792,8 @@
         const response = await fetch(url, {signal});
         if (!response.ok) throw Error('HTTP ' + response.status);
         const bytes = await Contract.readLimited(response).catch(e => { throw e.tooLarge ? new PermanentError(e.message) : e; });
-        const blob = new Blob([bytes], {type: response.headers.get('content-type') || ''});
+        // Arka plandaki indirmeyle aynı tür yazılır; aynı görselin iki yoldan gelen kaydı aynı önbellek anahtarını alır.
+        const blob = new Blob([bytes], {type: Contract.imageMime(response.headers.get('content-type'))});
         data = await new Promise((resolve, reject) => {
           const reader = new FileReader();
           reader.onload = () => resolve(reader.result);

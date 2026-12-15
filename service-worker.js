@@ -130,7 +130,9 @@ if (m.type === 'engine' && m.op === 'state') {
 }
 if(m.type==='engine'){await ensureEngine(signal);signal.throwIfAborted();return chrome.runtime.sendMessage({...m,target:'engine'});}
 // Chrome yerleşik çeviri, içerik betiğinde kullanılamazsa eklenti kökenindeki offscreen belgesinde denenir.
-if(m.type==='chromeTranslator'){if(!['availability','translate'].includes(m.op))throw Error('Bilinmeyen Chrome çeviri işlemi');await ensureEngine(signal);signal.throwIfAborted();return chrome.runtime.sendMessage({type:m.type,op:m.op,request:m.request,target:'chromeTranslator'});}
+if(m.type==='chromeTranslator'){if(!['availability','translate','cancel'].includes(m.op))throw Error('Bilinmeyen Chrome çeviri işlemi');const requestId=typeof m.requestId==='string'&&m.requestId.length<=64?m.requestId:undefined;
+if(m.op==='cancel'){if(requestId&&await chrome.offscreen.hasDocument())await chrome.runtime.sendMessage({type:m.type,op:'cancel',requestId,target:'chromeTranslator'}).catch(()=>{});return {ok:true};}
+await ensureEngine(signal);signal.throwIfAborted();return chrome.runtime.sendMessage({type:m.type,op:m.op,request:m.request,requestId,target:'chromeTranslator'});}
 if (m.type === 'imageData') {
   const url = new URL(m.url);
   if (!['https:', 'http:'].includes(url.protocol)) throw Error('Desteklenmeyen görsel adresi');

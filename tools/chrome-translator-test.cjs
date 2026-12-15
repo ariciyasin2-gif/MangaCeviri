@@ -58,5 +58,22 @@ await test('Önbellek kimliği Chrome ve OPUS kayıtlarını, farklı Chrome sü
     store.set('ocr|'+require('crypto').createHash('sha256').update('data:image/png;base64,QUJD').digest('hex'),{value:bubbles,v:'test-ocr-appearance3-rows1'});
     const p=new env.api.Pipeline({ocr:{version:'test-ocr'},translator:new env.api.RealTranslator(settings),cache,settings,rtl:false});const out=await p.process({naturalWidth:800,naturalHeight:600,currentSrc:'http://x/a.png'},new AbortController().signal);assert.equal(out.length,1);}
   const keys=[...store.keys()].filter(k=>k.startsWith('tr|'));assert.ok(keys.every(k=>/^tr\|context:[0-9a-f]{64}$/.test(k)));assert.deepEqual(keys.map(k=>store.get(k).value.engine.id).sort(),['chrome','opus']);});
+await test('Offscreen Chrome çevirisi iptal edilince durur; içerik betiği iptali iletir',async()=>{
+  const {ctx}=load({});let started=0;
+  ctx.Translator={availability:async()=>'available',create:async()=>({translate:(text,o)=>new Promise((ok,no)=>{started++;o?.signal?.addEventListener('abort',()=>no(new DOMException('İptal','AbortError')));})})};
+  let listener;const runtime={id:'test',onMessage:{addListener:f=>listener=f}};ctx.MangaFlowChrome.listen(runtime);
+  const ask=m=>new Promise(r=>{const sync=listener({target:'chromeTranslator',...m},{id:'test'},r);if(sync===false&&m.op!=='cancel')r(null);});
+  const job=ask({op:'translate',requestId:'r1',request});
+  for(let i=0;i<20&&!started;i++)await new Promise(r=>setTimeout(r,5));
+  assert.ok(started>0,'çeviri başlamalı');
+  assert.equal((await ask({op:'cancel',requestId:'r1'}))?.ok,true);
+  const r=await job;assert.equal(r.ok,false);assert.match(r.error,/İptal/);
+  // İçerik betiği: offscreen yolunda iptal edilen görsel için cancel iletisi gider.
+  const m=mockTranslator('downloadable');const env=load({translator:m.api,remoteState:'available'});const t=new env.api.RealTranslator(settings);const d=await t.describe(new AbortController().signal);
+  const user=new AbortController();const send=env.ctx.chrome.runtime.sendMessage;
+  env.ctx.chrome.runtime.sendMessage=async x=>{if(x.type==='chromeTranslator'&&x.op==='translate'){env.sent.push(x);user.abort();return {ok:true,result:{translations:[],engine:d.engine,warnings:[],metrics:{}}};}return send(x);};
+  await assert.rejects(()=>t.translate(env.C.normalizeRequest(request),user.signal,d.engine),{name:'AbortError'});
+  const tr=env.sent.find(x=>x.op==='translate'),cancel=env.sent.find(x=>x.op==='cancel');
+  assert.ok(tr?.requestId,'çeviri isteği kimlik taşımalı');assert.equal(cancel?.requestId,tr.requestId);});
 fs.writeFileSync(path.join(__dirname,'chrome-translator-results.json'),JSON.stringify(tests,null,2));console.log('NOT: Sahte Translator global'+"'"+'i ile birim testi; gerçek Chrome çeviri kalitesi testi değildir.');
 })().catch(e=>{console.error(e);process.exitCode=1;});

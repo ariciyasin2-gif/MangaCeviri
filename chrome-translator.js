@@ -79,12 +79,18 @@
 
   // Offscreen belgesi: içerik betiğinin dünyasında API yoksa veya dil paketi sitenin kökeninde görünmüyorsa eklenti kökeninde çevirir.
   function listen(runtime = root.chrome?.runtime) {
-    const local = new ChromeBuiltinTranslator(root);
+    const local = new ChromeBuiltinTranslator(root), jobs = new Map();
+    const id = v => typeof v === "string" && v.length > 0 && v.length <= 64 ? v : null;
     runtime.onMessage.addListener((m, sender, reply) => {
       if (m?.target !== "chromeTranslator") return false;
       if (sender?.id !== runtime.id) { reply({ ok: false, error: "Yetkisiz istek" }); return false; }
-      (async () => m.op === "availability" ? local.availability() : m.op === "translate" ? local.translate(m.request) : Promise.reject(Error("Bilinmeyen Chrome çeviri işlemi")))()
-        .then(result => reply({ ok: true, result }), e => reply({ ok: false, error: e.message || String(e) }));
+      // İçerik betiği görseli bırakınca (kaydırma, bölüm değişimi) offscreen'deki çeviri de durur; kuyruk boşa dolmaz.
+      if (m.op === "cancel") { const key = id(m.requestId); if (key) jobs.get(key)?.abort(); reply({ ok: true }); return false; }
+      const key = id(m.requestId), controller = key && m.op === "translate" ? new AbortController() : null;
+      if (controller) { jobs.get(key)?.abort(); jobs.set(key, controller); }
+      (async () => m.op === "availability" ? local.availability() : m.op === "translate" ? local.translate(m.request, controller?.signal) : Promise.reject(Error("Bilinmeyen Chrome çeviri işlemi")))()
+        .then(result => reply({ ok: true, result }), e => reply({ ok: false, error: e.message || String(e) }))
+        .finally(() => { if (controller && jobs.get(key) === controller) jobs.delete(key); });
       return true;
     });
   }
