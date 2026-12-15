@@ -1,7 +1,9 @@
 (function(root) {
   'use strict';
   const C = root.MangaFlowTranslation;
-  const REVISION = 'select-v4';
+  const REVISION = 'select-v5';
+  // Sayfa başına tek Gemma isteği. ollama-client.js içindeki HYBRID_LINES ve HYBRID_CHARS ile aynı kalmalı.
+  const REVIEW_LINES = 6, REVIEW_CHARS = 1200;
   // Yalnızca tek anlamlı, tam ve olumlu geçmiş zaman kalıpları. İsim, zaman veya niteleyici eklenmişse modele bırak.
   const transfer = {
     'gave:to':'verdim', 'handed:to':'teslim ettim', 'sent:to':'gönderdim',
@@ -153,47 +155,69 @@
       }
       const translations=C.settle(snapshot(),request);
       metrics.firstMs??=Math.round(performance.now()-start);
-      const batches=[];
-      for(let offset=0;offset<balloons.length;offset+=6) {
-        const picks=balloons.slice(offset,offset+6).map((b,j)=>{
-          const i=offset+j;
-          return {i,score:fixed[i]?0:risk(b,translations[i],dict)};
-        }).filter(p=>p.score).sort((a,b)=>b.score-a.score).slice(0,2).sort((a,b)=>a.i-b.i);
-        if(picks.length)batches.push(picks);
-        metrics.selected+=picks.length;
+      // En riskli satırlar, sayfa sınırına sığdığı kadar tek istekte incelenir. Okuma sırası korunur.
+      const picks=[];
+      let chars=0;
+      const ranked=balloons.map((b,i)=>({i,score:fixed[i]?0:risk(b,translations[i],dict)}))
+        .filter(p=>p.score).sort((a,b)=>b.score-a.score||a.i-b.i);
+      for(const p of ranked) {
+        const size=balloons[p.i].text.replace(/\s+/g,' ').length+(picks.length?1:0);
+        if(picks.length>=REVIEW_LINES || chars+size>REVIEW_CHARS) continue;
+        picks.push(p);
+        chars+=size;
       }
+      picks.sort((a,b)=>a.i-b.i);
+      metrics.selected=picks.length;
       let fallback=false;
-      for(const picks of batches) {
-        show([...translations]);
-        // Son üç İngilizce replik; mevcut sayfadan ve request.previous'tan beslenir.
-        const first=picks[0].i, target=balloons[first];
+      // Son üç İngilizce replik; mevcut sayfadan ve request.previous'tan beslenir.
+      const contextFor=first=>{
+        const target=balloons[first];
         const current=balloons.slice(Math.max(0,first-3),first).map(b=>b.text);
         const history=(request.previous||[]).slice(-3).map(row=>row.en);
-        const context=[...history,...current].filter((line,i,all)=>typeof line==='string'&&line.trim()&&line.trim()!==target.text&&all.indexOf(line)===i).slice(-3).map(line=>line.trim());
-        const selected=picks.map(p=>balloons[p.i]);
+        return [...history,...current].filter((line,i,all)=>typeof line==='string'&&line.trim()&&line.trim()!==target.text&&all.indexOf(line)===i).slice(-3).map(line=>line.trim());
+      };
+      const review=async group=>{
+        const context=contextFor(group[0].i);
+        const selected=group.map(p=>balloons[p.i]);
+        const key=JSON.stringify([expected.version,selected.map(b=>b.text),Object.entries(dict),context]);
+        const cached=this.reviewCache.get(key);
+        let output;
         try {
-          const key=JSON.stringify([expected.version,selected.map(b=>b.text),Object.entries(dict),context]);
-          const cached=this.reviewCache.get(key);
-          const output=cached||await this.refine({balloons:selected,glossary},expected.gemma,context.length?context:null,signal);
+          output=cached||await this.refine({balloons:selected,glossary},expected.gemma,context.length?context:null,signal);
           check(signal);
-          if(output.translations?.length!==picks.length)throw Error('TranslateGemma balon sayısı değişti.');
-          for(const [k,{i}] of picks.entries()) {
-            const tr=output.translations[k];
-            if(acceptable(tr,balloons[i],dict,translations[i],context)) {
-              translations[i]=tr.trim();
-              metrics.revised++;
-            }
+          if(output.translations?.length!==group.length)throw Error('TranslateGemma balon sayısı değişti.');
+        } catch(e) {
+          check(signal);
+          // Çok satırlı yanıtta satırlar birleşirse yalnızca bu durumda ikiye bölüp yeniden dene.
+          if(group.length>1 && /satır sayısı|balon sayısı/.test(e?.message||'')) {
+            const half=Math.ceil(group.length/2);
+            await review(group.slice(0,half));
+            await review(group.slice(half));
+            return;
           }
-          if(!cached && output.translations.every((tr,i)=>!C.issue(tr,selected[i],dict)))this.remember(this.reviewCache,key,output);
-          metrics.requests+=cached?0:output.metrics?.requests||0;
-          metrics.reviewHits+=cached||output.metrics?.requests===0?1:0;
-          metrics.context+=output.metrics?.context||0;
+          throw e;
+        }
+        for(const [k,{i}] of group.entries()) {
+          const tr=output.translations[k];
+          if(acceptable(tr,balloons[i],dict,translations[i],context)) {
+            translations[i]=tr.trim();
+            metrics.revised++;
+          }
+        }
+        if(!cached && output.translations.every((tr,i)=>!C.issue(tr,selected[i],dict)))this.remember(this.reviewCache,key,output);
+        metrics.requests+=cached?0:output.metrics?.requests||0;
+        metrics.reviewHits+=cached||output.metrics?.requests===0?1:0;
+        metrics.context+=output.metrics?.context||0;
+      };
+      if(picks.length) {
+        show([...translations]);
+        try {
+          await review(picks);
         } catch(e) {
           check(signal);
           if(!options.allowOpusFallback)throw e;
           fallback=true;
           warnings.push('Hibrit iyileştirme yapılamadı. İzninizle OPUS-MT sonucu korundu. '+e.message);
-          break;
         }
       }
       metrics.elapsedMs=Math.round(performance.now()-start);

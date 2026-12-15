@@ -146,3 +146,32 @@ test('Önizleme sonrasında iptal gemma üretimi başlatmaz',async()=>{
   await assert.rejects(()=>h.translate(req,opts,expected,ac.signal,()=>ac.abort()),{name:'AbortError'});
   assert.equal(reviewed,false);
 });
+const riskyPage=n=>Array.from({length:n},(_,i)=>({id:String(i),text:['I gave it to him yesterday.','I sent it to her yesterday.','I left it with him yesterday.'][i%3]+(i%2?'':' Really.')}));
+const opusPlain=async({balloons})=>({translations:balloons.map(()=> 'Bir çeviri yaptım.')});
+const gemmaLines=balloons=>balloons.map(b=>/to her/.test(b.text)?'Dün onu ona gönderdim.':/with him/.test(b.text)?'Dün onu ona bıraktım.':'Dün onu ona verdim.');
+test('Sayfadaki riskli satırlar tek Gemma isteğinde, okuma sırasıyla ve sınır içinde incelenir',async()=>{
+  const calls=[];
+  const h=new HybridTranslator({opus:opusPlain,refine:async r=>{calls.push(r.balloons.map(b=>b.id));return {translations:gemmaLines(r.balloons),metrics:{requests:1}};}});
+  const r=await h.translate({balloons:riskyPage(8)},opts,expected);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].length,6);
+  assert.deepEqual(calls[0],[...calls[0]].sort((a,b)=>a-b));
+  assert.equal(r.metrics.selected,6);assert.equal(r.metrics.revised,6);assert.equal(r.metrics.requests,1);
+  assert.equal(r.translations.length,8);
+});
+test('Satır sayısı tutmazsa grup ikiye bölünür; bağlantı hatası bölünmez',async()=>{
+  let calls=0;
+  const h=new HybridTranslator({opus:opusPlain,refine:async r=>{calls++;if(r.balloons.length>3)throw Error('TranslateGemma yanıtı eksik veya satır sayısı değişti.');return {translations:gemmaLines(r.balloons),metrics:{requests:1}};}});
+  const r=await h.translate({balloons:riskyPage(6)},opts,expected);
+  assert.equal(calls,3);assert.equal(r.metrics.revised,6);
+  calls=0;
+  const down=new HybridTranslator({opus:opusPlain,refine:async()=>{calls++;throw Error('Ollama bağlantısı kurulamadı.');}});
+  const fb=await down.translate({balloons:riskyPage(6)},{...opts,allowOpusFallback:true},expected);
+  assert.equal(calls,1);assert.equal(fb.engine.id,'opus');
+});
+test('Ollama istemcisi sayfa incelemesinde altı satıra kadar izin verir',async()=>{
+  const c=new OllamaClient(async(url,init)=>{if(url.endsWith('/api/tags'))return Response.json({models:[{name:C.GEMMA_MODEL,digest:'9'.repeat(64)}]});const n=JSON.parse(init.body).messages[0].content.match(/Output exactly (\d+)/)[1];return Response.json({done:true,message:{content:Array.from({length:+n},(_,i)=>'Satır '+i).join('\n')}});});
+  const e=await c.describe(opts),lines=n=>({balloons:Array.from({length:n},(_,i)=>({id:String(i),text:'Line number '+i+'.'}))});
+  assert.equal((await c.refine(lines(6),opts,null,e)).translations.length,6);
+  await assert.rejects(()=>c.refine(lines(7),opts,null,e),/sınırı/);
+});
