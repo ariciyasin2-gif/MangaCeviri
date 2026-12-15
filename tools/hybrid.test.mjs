@@ -175,3 +175,24 @@ test('Ollama istemcisi sayfa incelemesinde altı satıra kadar izin verir',async
   assert.equal((await c.refine(lines(6),opts,null,e)).translations.length,6);
   await assert.rejects(()=>c.refine(lines(7),opts,null,e),/sınırı/);
 });
+
+// Anlam bozan OPUS hataları Gemma'ya öncelikle gönderilir; Gemma'nın anlamı tersine çeviren çıktısı kabul edilmez.
+test('Olumsuzluğu kaybolan, takılan, soru işareti düşen ve deyim içeren satır riskli sayılır',()=>{
+  const {risk}=globalThis.MangaFlowHybrid,r=(s,tr)=>risk({text:s},tr,{});
+  assert.equal(r("I don't know what you're talking about.",'Neden bahsettiğini biliyorum.'),5);
+  assert.equal(r("I don't know what you're talking about.",'Neden bahsettiğini bilmiyorum.'),0);
+  for(const [s,tr] of [['I will never forgive you.','Seni asla affetmeyeceğim.'],["It's not your fault.",'Senin hatan değil.'],['There is nothing left.','Hiçbir şey kalmadı.'],
+    ["I couldn't save her.",'Onu kurtaramadım.'],["We shouldn't be here.",'Burada olmamalıyız.'],['I am not afraid of you.','Senden korkmuyorum.'],['No, I am going with you.','Seninle geliyorum.']])
+    assert.equal(r(s,tr),0,s+' → '+tr);
+  assert.equal(r('Stop it right now please.','Dur dur dur hemen lütfen.'),5);
+  assert.equal(r('Stop, stop, stop it!','Dur, dur, dur!'),0,'kaynaktaki tekrar korunur');
+  assert.equal(r('Are you coming with us?','Bizimle geliyor musun'),3);
+  assert.equal(r('Are you coming with us?','Bizimle geliyor musun?'),0);
+  assert.equal(r('I gave up a long time ago.','Uzun zaman önce vazgeçtim.'),3);
+});
+test('Gemma düzeltmesi olumsuzluğu kaldırır veya takılırsa OPUS satırı korunur',()=>{
+  const {acceptable}=globalThis.MangaFlowHybrid,b={text:"I can't let you go alone."};
+  assert.equal(acceptable('Seni yalnız bırakamam.',b,{},'Yalnız gitmene izin veremem.',[]),true);
+  assert.equal(acceptable('Seni yalnız bırakabilirim.',b,{},'Yalnız gitmene izin veremem.',[]),false);
+  assert.equal(acceptable('Gitme gitme gitme yalnız.',{text:'Do not go there alone, please.'},{},'Oraya yalnız gitme lütfen.',[]),false);
+});
