@@ -127,3 +127,13 @@ test('Claude süre sınırı yanıtın tamamına değil beklemeye uygulanır',as
  setTimeout(()=>user.abort(),40);
  await assert.rejects(()=>cancelled.translate('test-credential',model,request,{},user.signal),{name:'AbortError'});
 });
+
+test('Anahtar değişmişse şema hatasından sonra ikinci çağrı yapılmaz',async()=>{
+  let calls=0;
+  const c=new ClaudeClient(async()=>{
+    calls++;
+    return Response.json({error:{message:'unsupported output_config'}},{status:400});
+  });
+  await assert.rejects(c.translate('fixture',model,request,{},undefined,async()=>false),/anahtarı değişti/);
+  assert.equal(calls,1);
+});

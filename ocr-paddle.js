@@ -35,7 +35,15 @@ function painter(makeCanvas) {
   return (img, sx, sy, sw, sh, dw, dh) => {
     if (!c || c.width < dw || c.height < dh) { c = makeCanvas(Math.max(dw, c?.width || 0), Math.max(dh, c?.height || 0)); x = c.getContext('2d', { willReadFrequently: true }); }
     x.clearRect(0, 0, dw, dh); x.drawImage(img, sx, sy, sw, sh, 0, 0, dw, dh);
-    return x.getImageData(0, 0, dw, dh).data;
+    const data = x.getImageData(0, 0, dw, dh).data;
+    // Algılama ve tanıma aynı beyaz zemine birleştirilmiş pikselleri kullanır.
+    for (let i = 0; i < data.length; i += 4) {
+      const alpha = data[i+3];
+      if (alpha === 255) continue;
+      for (let c=0; c<3; c++) data[i+c] = 255 - (255-data[i+c])*alpha/255;
+      data[i+3] = 255;
+    }
+    return data;
   };
 }
 /** Metin içerebilecek satır bantları: parlaklık aralığı blankRange'i aşan satırlar, bandPad kadar genişletilip bandGap'ten yakınsa birleştirilir. */
@@ -43,7 +51,7 @@ export function activeBands(rgba, w, h, o = PADDLE_DEFAULTS) {
   const bands = [];
   for (let y = 0; y < h; y++) {
     let lo = 255, hi = 0;
-    for (let i = y * w * 4, e = i + w * 4; i < e; i += 4) { const v = (rgba[i] * 77 + rgba[i + 1] * 150 + rgba[i + 2] * 29) >> 8; if (v < lo) lo = v; if (v > hi) hi = v; }
+    for (let i = y * w * 4, e = i + w * 4; i < e; i += 4) { const gray = (rgba[i] * 77 + rgba[i + 1] * 150 + rgba[i + 2] * 29) >> 8; const v = rgba[i+3] === 255 ? gray : 255 - (255-gray)*rgba[i+3]/255; if (v < lo) lo = v; if (v > hi) hi = v; }
     if (hi - lo <= o.blankRange) continue;
     const y0 = Math.max(0, y - o.bandPad), y1 = Math.min(h, y + 1 + o.bandPad), last = bands.at(-1);
     if (last && y0 - last[1] <= o.bandGap) last[1] = y1; else bands.push([y0, y1]);

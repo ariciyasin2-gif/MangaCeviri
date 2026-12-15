@@ -115,6 +115,13 @@
     return new RegExp("(?<![\\p{L}\\p{N}])(?:" + sources.map(s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")(?![\\p{L}\\p{N}])", "giu");
   }
   /** İngilizce sayının kabul edilen yazımları: "1,000" → 1,000 / 1.000 / 1000; "3.5" → 3.5 / 3,5. */
+  // 5-10 aralığındaki tire ile -10 HP işaretini birbirinden ayır.
+  function signedNumbers(text) {
+    // OCR aralığın tiresinden önce, değer işaretinden sonra boşluk bırakabilir.
+    const normalized = text.replace(/(\d)\s+-\s*(?=\d)/gu,'$1-').replace(/([+−-])\s+(?=\d)/gu,'$1');
+    return Array.from(normalized.matchAll(/(?:(?:(?<![\p{L}\d])|(?<=\b(?:HP|MP|XP|SP|ATK|DEF|EXP|STR|AGI|INT|LV|CAN|MANA)))([+−-]))?(\d+(?:[.,]\d+)*)/giu),
+      ([, sign, value]) => ({sign: sign === '−' ? '-' : sign || '', value}));
+  }
   function numberForms(n) {
     const forms = new Set([n]);
     if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(n)) return forms;
@@ -207,9 +214,18 @@
       if (source.length <= 6 && left.some(w => source.includes(w))) return { hard: true, message: "Kısa İngilizce replik yarım çevrildi." };
       if (left.length >= 2 && left.length * 2 >= (text.match(WORD) || []).length) return { hard: true, message: "İngilizce metin çevrilmeden döndü." };
     }
-    const originalNumbers = (input.text.match(/\d+(?:[.,]\d+)*/g) || []).map(numberForms), outputNumbers = text.match(/\d+(?:[.,]\d+)*/g) || [];
+    const sourceNumbers = signedNumbers(input.text), translatedNumbers = signedNumbers(text);
+    const originalNumbers = sourceNumbers.map(({sign,value}) =>
+      new Set([...numberForms(value)].map(form => sign + form)));
+    const outputNumbers = translatedNumbers.map(({sign,value}) => sign + value);
+    // Sayı işareti tersine dönen bir balon, uyarıyla bile olsa doğru gibi gösterilmemeli.
+    if (sourceNumbers.some(n=>n.sign) || translatedNumbers.some(n=>n.sign)) {
+      const signs = rows => rows.filter(n=>n.sign).map(n=>n.sign).sort().join('');
+      if (signs(sourceNumbers) !== signs(translatedNumbers))
+        return {hard:true, message:'Sayı işareti değişti.'};
+    }
     const unmatched = [...outputNumbers];
-    for (const forms of originalNumbers) { const i = unmatched.findIndex(n => forms.has(n)); if (i >= 0) unmatched.splice(i, 1); else return { hard: false, message: "sayı kayboldu veya tekrarı korunmadı." }; }
+    for (const forms of originalNumbers) { const i = unmatched.findIndex(n => forms.has(n)); if (i >= 0) unmatched.splice(i, 1); else return { hard: sourceNumbers.some(n=>n.sign), message: "sayı kayboldu veya tekrarı korunmadı." }; }
     if (unmatched.length) return { hard: false, message: "sayı eklendi veya gereksiz tekrarlandı." };
     for (const [, target] of terms(input.text, dictionary)) if (!hasTerm(text, target)) return { hard: false, message: "bir karakter adı veya sözlük terimi korunmadı." };
     return null;

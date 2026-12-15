@@ -1,7 +1,7 @@
 (function(root) {
   'use strict';
   const C = root.MangaFlowTranslation;
-  const REVISION = 'select-v6';
+  const REVISION = 'select-v7';
   // Sayfa başına tek Gemma isteği. ollama-client.js içindeki HYBRID_LINES ve HYBRID_CHARS ile aynı kalmalı.
   const REVIEW_LINES = 6, REVIEW_CHARS = 1200;
   // Yalnızca tek anlamlı, tam ve olumlu geçmiş zaman kalıpları. İsim, zaman veya niteleyici eklenmişse modele bırak.
@@ -56,7 +56,7 @@
   // Türkçe olumsuzluk: değil/yok/hiç/asla/hayır, -me/-ma ile kurulan fiiller (gelmedim, yapmayacağım, gitmiyor, olmaz, yapma).
   const NEGATIVE_TR=/(?:^|[^\p{L}])(?:değil|yok|hiç|hiçbir|asla|hayır|olmaz|sakın|kimse|ne de)(?=[^\p{L}]|$)|\p{L}{2,}m[ae](?:d|y|z|m|n|s|l|k|ğ|ş|[.!?,…]|$|\s)|\p{L}{2,}m[ıiuü]yor|\p{L}{2,}(?:[ae]m[ae]|[ae]m[ıiuü])|\p{L}{2,}m[ae]z/iu;
   // "No" tek başına ünlem olabilir ("No, wait!"); onun dışındaki olumsuzluk anlamı tersine çevirir.
-  const negated=s=>NEGATIVE_EN.test(s.replace(/^\W*no\b[,!.]*/i,''));
+  const negated=s=>NEGATIVE_EN.test(s.replace(/^\W*no\b(?=\s*[,!.?]|$)/i,'').replaceAll('’',"'"));
   const keepsNegation=t=>NEGATIVE_TR.test(t);
   // OPUS'un kelime kelime çevirdiği deyim ve öbek fiiller.
   const IDIOM=/\b(?:get away with|give up|gave up|giving up|look forward|come on|figure (?:it )?out|screw(?:ed)? up|pull(?:ed)? (?:it )?off|break(?:s)? down|make it|made it|no way|what the hell|about to|kidding|mess(?:ing)? with|count on|hang in there|cut it out|knock it off|back off|bring it on|let (?:it|me) go|got this|take care|my bad|for real|in charge|run out|ran out|show off|put up with|catch up|hold on|right away|at all|after all|by the way)\b/i;

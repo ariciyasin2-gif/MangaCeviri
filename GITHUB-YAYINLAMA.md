@@ -38,7 +38,7 @@ npm run verify
 npm run build
 ```
 
-Oluşan `dist/MangaCeviri-0.5.1.zip` ve `.sha256` dosyasını **Releases** sayfasına sürüm eki olarak kendiniz yükleyebilirsiniz. Elle yüklemezseniz “Sürüm paketi” iş akışı, sürüm yayınlanınca ikisini etiketteki koddan derleyip ekler. Model/WASM dosyalarını commit etmeyin. Release paketinde lisans/atıflar korunur. Kaynak ZIP'i ile hazır eklenti ZIP'ini farklı adlandırın.
+Oluşan `dist/MangaCeviri-0.6.0.zip` ve `.sha256` dosyasını **Releases** sayfasına sürüm eki olarak kendiniz yükleyebilirsiniz. Elle yüklemezseniz “Sürüm paketi” iş akışı, sürüm yayınlanınca ikisini etiketteki koddan derleyip ekler. Model/WASM dosyalarını commit etmeyin. Release paketinde lisans/atıflar korunur. Kaynak ZIP'i ile hazır eklenti ZIP'ini farklı adlandırın.
 
 ## Katkı almayı kolaylaştırma
 

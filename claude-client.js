@@ -114,7 +114,7 @@ export class ClaudeClient {
     if (!this.noFormat.has(model)) body.output_config = { effort: 'low', format: { type: 'json_schema', schema: schema(request) } };
     return body;
   }
-  async translate(key, model, raw, crops = {}, signal) {
+  async translate(key, model, raw, crops = {}, signal, keyStillCurrent) {
     const request = C.normalizeRequest(raw), started = performance.now();
     const content = [{ type: 'text', text: JSON.stringify({ glossary: C.protectedGlossary(request), previous_dialogue: request.previous, balloons: request.balloons.map(b => ({ id: b.id, ocr_text: b.text })) }) }];
     for (const b of request.balloons) {
@@ -127,6 +127,8 @@ export class ClaudeClient {
     catch (e) {
       // Yapılandırılmış çıktıyı desteklemeyen modelde bir kez biçimsiz denenir; JSON metinden ayıklanır.
       if (e.status !== 400 || !body.output_config || !/format|schema|output_config/i.test(e.detail)) throw e;
+      signal?.throwIfAborted();
+      if (keyStillCurrent && !await keyStillCurrent()) throw Error('Claude anahtarı değişti.');
       signal?.throwIfAborted();
       delete body.output_config;
       json = await this.call(key, body, signal);

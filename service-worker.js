@@ -4,7 +4,7 @@ import './manga-fonts.js';
 import './content-store.js';
 import {OllamaClient} from './ollama-client.js';
 import {ClaudeClient,engineFor} from './claude-client.js';
-import {claudeKeys} from './claude-key-store.js';
+import {claudeKeys,CLAUDE_KEY_VERIFIED} from './claude-key-store.js';
 import {CLAUDE_USAGE_KEY,addUsage,emptyUsage} from './claude-usage.js';
 const ENABLED_KEY = 'mangaflow.enabled';
 const CONTENT_SCRIPTS = ['english-words.js','translation-contract.js','chrome-translator.js','manga-fonts.js','font-matcher.js','overlay-renderer.js','hybrid-translator.js','chapter-memory.js','content-store.js','content.js'];
@@ -270,6 +270,7 @@ function updateUsage(next) {
   usageLane=pending.catch(error=>console.warn('Claude harcama sayacı güncellenemedi',error?.name));
   return pending;
 }
+const activeKeys = new WeakMap();
 const claudeClient=new ClaudeClient(undefined,(model,usage)=>void updateUsage(total=>addUsage(total,model,usage)).catch(()=>{})),claudeJobs=new Map();
 chrome.runtime.onMessage.addListener((m,s,reply) => {
   if (m.type!=='claudeUsageReset') return false;
@@ -293,7 +294,17 @@ async function claudeSetup(probeKey, probeModel, probe = false) {
 }
 
 chrome.storage.onChanged.addListener((changes,area) => {
-  const change=area==='local' && changes[CLAUDE_SETTINGS];
+  if (area !== 'local') return;
+  if (changes[CLAUDE_KEY_VERIFIED]) {
+    // Doğrulama zamanı aynı anahtar yeniden sınandığında da değişir.
+    const pending = [...claudeJobs.values()].filter(job => activeKeys.has(job));
+    if (pending.length) void claudeKeys.get().catch(() => undefined).then(current => {
+      for (const job of pending) {
+        if (activeKeys.get(job) !== current) job.abort(Error('Claude anahtarı değişti.'));
+      }
+    });
+  }
+  const change=changes[CLAUDE_SETTINGS];
   if (!change) return;
   let sameEngine;
   try {
@@ -330,8 +341,11 @@ chrome.runtime.onMessage.addListener((m,s,reply) => {
       return {ok:false,code:'memoryChanged',memory};
     const request={...m.request,previous:memory.chapterMemory ? claudeContract.dialogue(m.request.previous,memory.memoryDepth) : undefined};
     signal.throwIfAborted();
+    activeKeys.set(controller,key);
+    if (await claudeKeys.get() !== key) throw Error('Claude anahtarı değişti.');
+    signal.throwIfAborted();
     usedKey=key;
-    return {ok:true,result:await claudeClient.translate(key,model,request,m.crops||{},signal)};
+    return {ok:true,result:await claudeClient.translate(key,model,request,m.crops||{},signal,async () => (await claudeKeys.get()) === key)};
   })()).then(reply).catch(async e => {
     const error=e.message||String(e);
     const code=e instanceof ClaudeSetupError || e.status===401 || e.status===403 ? 'credential' : undefined;

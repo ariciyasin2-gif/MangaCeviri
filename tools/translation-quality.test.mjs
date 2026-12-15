@@ -136,3 +136,18 @@ test('Belirteçle başlayan unvan çevrilir, tek isimli seslenme korunur',()=>{
   for(const w of ['Run!','Wait!','Attack!','Seriously?'])assert.equal(check(w,w)?.hard,true,w);
   assert.equal(check('Rose!','Rose!',{Rose:'Rose'}),null);
 });
+
+test('İşaret ve tekrar korunur, ondalık ve aralık gösterimleri ayrılır',()=>{
+  const issue=(text,tr)=>C.issue(tr,{text},{});
+  assert.equal(issue('Lost -10 HP','10 HP kaybettin').hard,true);
+  assert.equal(issue('-10 HP +20 MP','+10 HP -20 MP').hard,true);
+  assert.equal(issue('HP-10','HP+10').hard,true);
+  assert.ok(!issue('HP-10','Can -10'));
+  assert.ok(issue('Gain +10 HP','-10 HP kazandın'));
+  assert.ok(issue('-10 and +10','-10 ve -10'));
+  assert.ok(!issue('Lost -1,200.5 HP','−1.200,5 HP kaybettin'));
+  assert.ok(!issue('Find X-10','X 10 bul'));
+  assert.ok(!issue('Gain + 10 HP','+10 HP kazan'));
+  assert.ok(!issue('Levels 5 -10','5 ile 10 arası seviyeler'));
+  assert.ok(!issue('Levels 5-10','5 ile 10 arası seviyeler'));
+});

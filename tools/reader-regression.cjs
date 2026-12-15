@@ -59,13 +59,13 @@ async function prepareExtension(directory) {
   // Only this disposable extension intercepts the Claude transport. No paid requests.
   const worker = path.join(directory, 'service-worker.js');
   const workerCode = await fs.readFile(worker, 'utf8');
-  assert.ok(workerCode.includes('new ClaudeClient()'));
-  await fs.writeFile(worker,workerCode.replace('new ClaudeClient()',`new ClaudeClient(async (_,opts)=>{
+  assert.ok(workerCode.includes('new ClaudeClient(undefined,'));
+  await fs.writeFile(worker,workerCode.replace('new ClaudeClient(undefined,',`new ClaudeClient(async (_,opts)=>{
     const body=JSON.parse(opts.body), input=JSON.parse(body.messages[0].content[0].text);
     (globalThis.fixtureCalls??=[]).push(input);
     const translations=input.balloons.map(b=>({id:b.id,text:'Merhaba dostum!'}));
     return Response.json({content:[{type:'text',text:JSON.stringify({translations})}]});
-  })`));
+  },`));
   manifest.content_scripts = [];
   await fs.writeFile(manifestFile, JSON.stringify(manifest));
   await fs.writeFile(path.join(directory, 'offscreen.js'), fakeOffscreen);

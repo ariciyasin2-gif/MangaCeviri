@@ -69,8 +69,8 @@ async function prepareExtension(directory) {
   // Only this disposable extension intercepts the Claude transport. No paid requests.
   const worker = path.join(directory, 'service-worker.js');
   const workerCode = await fs.readFile(worker, 'utf8');
-  assert.ok(workerCode.includes('new ClaudeClient()'));
-  await fs.writeFile(worker,workerCode.replace('new ClaudeClient()',`new ClaudeClient(async (_,opts)=>{
+  assert.ok(workerCode.includes('new ClaudeClient(undefined,'));
+  await fs.writeFile(worker,workerCode.replace('new ClaudeClient(undefined,',`new ClaudeClient(async (_,opts)=>{
     const body=JSON.parse(opts.body), input=JSON.parse(body.messages[0].content[0].text);
     (globalThis.fixtureCalls??=[]).push(input);
     if(globalThis.fixtureHold){
@@ -92,7 +92,7 @@ async function prepareExtension(directory) {
     globalThis.fixtureOmitFirst=false;
     const translations=input.balloons.slice(omitFirst ? 1 : 0).map(b=>({id:b.id,text:'Merhaba dostum!'}));
     return Response.json({content:[{type:'text',text:JSON.stringify({translations})}]});
-  })`));
+  },`));
   manifest.content_scripts = [];
   await fs.writeFile(manifestFile, JSON.stringify(manifest));
   await fs.writeFile(path.join(directory, 'offscreen.js'), fakeOffscreen);
@@ -371,13 +371,29 @@ async function main() {
     await expectTranslation(invalid);
     await invalid.close();
 
+    await holdNext();
+    const sameKeyTab=await openTab('/comics/same-key/chapter/1');
+    await waitForHold(sameKeyTab);
+    await worker.evaluate(()=>chrome.storage.local.set({'mangaflow.claudeKeyVerified':crypto.randomUUID()}));
+    await sameKeyTab.waitForTimeout(250);
+    assert.equal(await worker.evaluate(()=>globalThis.fixtureAborted),false);
+    await releaseHeld();
+    await expectTranslation(sameKeyTab);
+    await sameKeyTab.close();
+    console.log('PASS Aynı anahtar yeniden sınandığında devam eden istek korunur.');
+
     await setKey('fixture-invalid');
     await holdNext();
     const stale=await openTab('/comics/stale-key/chapter/1');
     await waitForHold(stale);
     before=await count();
     await setKey('fixture-valid');
+    await waitFor(stale,()=>worker.evaluate(()=>globalThis.fixtureAborted));
     await releaseHeld();
+    const sendStale=await channel(stale);
+    await waitFor(stale,async()=>(await sendStale({type:'getStatus'})).status.failed===1);
+    assert.equal(await count(),before,'İptal edilen ücretli istek kendiliğinden tekrarlanmamalı');
+    await sendStale({type:'translateNow'});
     await expectTranslation(stale);
     assert.equal(await count(),before+1);
     await stale.close();

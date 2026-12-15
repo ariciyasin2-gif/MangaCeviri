@@ -6,7 +6,7 @@
 
 > Bu eklentiyi benim direktiflerimle Claude Code geliştirdi.
 
-**Kaynak sürümü 0.5.1.** [Değişiklikler](DEVAM_NOTLARI.md) · [0.5.1 GitHub sürüm sayfası](https://github.com/ariciyasin2-gif/MangaCeviri/releases/tag/v0.5.1)
+**Kaynak sürümü 0.6.0.** [Değişiklikler](DEVAM_NOTLARI.md) · [0.6.0 GitHub sürüm sayfası](https://github.com/ariciyasin2-gif/MangaCeviri/releases/tag/v0.6.0)
 
 | Çeviri motoru | Durum |
 |---|---|
@@ -15,6 +15,13 @@
 | **Hibrit** | OPUS-MT ve yerel TranslateGemma. Ollama ve `translategemma:4b` gerekir. Claude kullanılmaz |
 | TranslateGemma 4B | Deneysel. Ollama ve ~3,3 GB model gerekir; yavaştır |
 | Claude API | İsteğe bağlı. Kendi API anahtarınızla çalışır ve kullanım ücretlidir |
+
+### 0.6.0 ile gelenler
+
+- **Hibrit çeviri** olumsuzluğun kaybolduğu, sözcüklerin tekrarlandığı ve İngilizce kalan satırlara öncelik veriyor. “No one” gibi ifadeler için ek denetim var. Sayı işareti değişen sonuçlar reddediliyor.
+- **Şeffaf görsellerde** siyah yazılar OCR öncesinde beyaz zeminle birleştiriliyor. OPUS-MT, kaydırma sırasında yarım kalan çeviriyi yeniden denerken tamamladığı parçaları kullanıyor.
+- **Claude API** anahtarı eklentiye özel depoya taşındı. Anahtar değişince eski anahtarla çalışan çeviri iptal ediliyor. Aynı anahtarı yeniden sınamak çeviriyi durdurmuyor. Yeni sayaç tahmini harcamayı gösteriyor. Sunucuya ulaşmış istekler ücretlendirilebilir.
+- **Okuma ve bellek** tarafında bölüm geçişleri ve genel açma/kapatma düzeltildi. 24 MB görsel sınırı indirme sırasında uygulanıyor. Önbellek eklentinin kendi alanında yeniden oluşacağı için ilk okuma biraz uzun sürebilir.
 
 ### 0.5.0 ile gelenler
 
@@ -75,7 +82,7 @@ Canlı Claude isteği ve gerçek bir manga sitesinde uzun süreli okuma bu sür�
 
 ## Kolay kurulum (Node.js gerekmez)
 
-1. [0.5.1 sürüm sayfasından](https://github.com/ariciyasin2-gif/MangaCeviri/releases/tag/v0.5.1) **`MangaCeviri-0.5.1.zip`** dosyasını indirin. ZIP yaklaşık 384 MB ve PaddleOCR ile OPUS-MT modellerini içerir.
+1. [0.6.0 sürüm sayfasından](https://github.com/ariciyasin2-gif/MangaCeviri/releases/tag/v0.6.0) **`MangaCeviri-0.6.0.zip`** dosyasını indirin. ZIP yaklaşık 384 MB ve PaddleOCR ile OPUS-MT modellerini içerir.
 2. ZIP'e sağ tıklayıp **Tümünü ayıkla** ile bir klasöre çıkartın (ör. `C:\MangaCeviri`). Bu klasörü silmeyin; Chrome eklentiyi oradan çalıştırır.
 3. Chrome'da `chrome://extensions` (Edge'de `edge://extensions`) sayfasını açın, sağ üstten **Geliştirici modu**nu açın.
 4. **Paketlenmemiş öğe yükle**'ye tıklayıp çıkarttığınız, içinde `manifest.json` bulunan klasörü seçin.
@@ -90,7 +97,7 @@ Menüde **Çeviri motoru → Claude (kendi API anahtarınla)** seçilebilir. Cla
 2. **API Keys** bölümünden anahtar oluşturun, Manga Çeviri menüsündeki alana yapıştırıp **Kaydet ve sına**'ya tıklayın.
 3. Modeli menüden seçin. Maliyet model, metin ve görsel miktarına bağlıdır.
 
-Bu mod açıkken balon metinleri ve balonların kırpılmış görüntüleri Anthropic'e gönderilir. API anahtarını Manga Çeviri ayarlarına girin. Anahtar, okuma sitelerinde çalışan betiklerin erişemediği, yalnızca eklenti menüsünün ve arka plan çalışanının okuyabildiği ayrı bir depoda saklanır. Claude hata verirse OPUS-MT ancak **OPUS-MT'ye dönüşe izin ver** seçiliyken devreye girer.
+Claude modunda balon metinleri, kırpılmış balon görüntüleri ve etkin genel ve seri sözlükleri Anthropic'e gönderilir. Bölüm hafızasını açarsanız önceki konuşmaların İngilizce ve Türkçe metinleri de gönderilebilir. API anahtarını Manga Çeviri ayarlarına girin. Anahtar, okuma sitelerinde çalışan betiklerin erişemediği, yalnızca eklenti menüsünün ve arka plan çalışanının okuyabildiği ayrı bir depoda saklanır. Claude hata verirse OPUS-MT ancak **OPUS-MT'ye dönüşe izin ver** seçiliyken devreye girer.
 
 Görseller başka bir alan adından geliyorsa menüde **Görsel sunucusuna izin ver ve çevir** düğmesi çıkar. 8 GB RAM yeterlidir; okurken gereksiz sekmeleri kapatmak akıcılığı artırır.
 
@@ -110,7 +117,7 @@ npm run build
 
 `assets:install` paket içi WASM dosyalarını, PP-OCR ve OPUS modellerini hazırlar. Yaklaşık 600 MB veri indirir; kullanılan npm paketleri kilitlidir, indirmeler boyut/SHA-256 kontrolünden geçer. İndirmeler **geliştirme/paket hazırlama** sırasında yapılır. Çalışan eklenti uzaktan JavaScript veya model yüklemez. Node/npm yalnızca geliştirici kurulumunda gerekir.
 
-`dist/MangaCeviri-0.5.1.zip` dosyasını çıkartın. Chrome'da `chrome://extensions`, Edge'de `edge://extensions` sayfasında geliştirici modunu açıp çıkarttığınız, `manifest.json` içeren klasörü **Paketlenmemiş öğe yükle** ile seçin. Manga bölümünde araç çubuğundaki Manga Çeviri simgesinden etkinleştirin.
+`dist/MangaCeviri-0.6.0.zip` dosyasını çıkartın. Chrome'da `chrome://extensions`, Edge'de `edge://extensions` sayfasında geliştirici modunu açıp çıkarttığınız, `manifest.json` içeren klasörü **Paketlenmemiş öğe yükle** ile seçin. Manga bölümünde araç çubuğundaki Manga Çeviri simgesinden etkinleştirin.
 
 **Okuma → Yazı stilini eşleştir** seçeneği OCR satırlarının kalınlığını ve eğimini yaklaşık olarak çeviri kutularına uygular. Ayar mevcut kutuları anında biçimlendirir.
 

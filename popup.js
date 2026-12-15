@@ -301,6 +301,7 @@ async function saveClaude(){
   $('saveClaude').disabled=true;
   try {
     if(typed&&!/^sk-ant-[A-Za-z0-9_-]{20,}$/.test(typed)){note.textContent='Bu bir Claude API anahtarına benzemiyor (sk-ant- ile başlamalı).';return;}
+    if(!typed && $('removeClaude').disabled){note.textContent='Önce API anahtarını yapıştırın.';return;}
     if(!await chrome.permissions.request({origins:[CLAUDE_ORIGIN]})){note.textContent='Claude API için erişim izni verilmedi.';return;}
     await settingsWrite;
     const before=await chrome.storage.local.get([KEY,ENABLED_KEY]),beforeKey=await claudeKeys.get();

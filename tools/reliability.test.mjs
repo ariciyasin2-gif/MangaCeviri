@@ -180,3 +180,19 @@ test('Sıfır OCR grubu PermanentError verir, hazır boş sonuç yeniden OCR\'a 
   assert.equal(reads,2);
   await c.close();
 });
+
+test('OPUS görünürlük değişince yalnızca eksik balonu yeniden çevirir',async()=>{
+  for(const visible of [true,false]){
+    const cache=new Cache(crypto.randomUUID()),calls=[];
+    const p=pipeline(cache,async r=>{
+      calls.push([...r.balloons.map(b=>b.id)]);
+      return {engine,translations:r.balloons.map(b=>b.id==='b1'&&calls.length===1?null:'Burada bekle!')};
+    },6);
+    const run=v=>p.process(page,new AbortController().signal,undefined,()=>v);
+    assert.equal((await run(visible))[1].tr,null);
+    const n=calls.length;
+    assert.ok((await run(!visible)).every(b=>b.tr));
+    assert.deepEqual(calls.slice(n),[['b1']]);
+    await cache.close();
+  }
+});

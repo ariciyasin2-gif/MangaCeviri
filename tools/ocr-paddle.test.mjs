@@ -95,3 +95,22 @@ test('recognizeImage iptali algılama adımları arasında yakalar; tanıma çal
   await assert.rejects(recognizeImage({}, 640, 3000, deps, {}, ac.signal), { name: 'AbortError' });
   assert.equal(recRuns, 0);
 });
+
+test('Şeffaf sayfadaki siyah harfler algılama ve tanıma aşamalarına ulaşır',async()=>{
+  const rgba=new Uint8ClampedArray(32*32*4);
+  assert.deepEqual(activeBands(rgba,32,32),[]);
+  for(let y=4;y<28;y++) rgba[(y*32+8)*4+3]=255;
+  assert.deepEqual(activeBands(rgba,32,32),[[0,32]]);
+  const deps=fakeDeps(),canvas=deps.makeCanvas;
+  deps.makeCanvas=(w,h)=>{
+    const x=canvas(w,h).getContext(), read=x.getImageData;
+    x.getImageData=(...args)=>{
+      const r=read(...args);
+      for(let i=0;i<r.data.length;i+=4) if(r.data[i]===255) r.data.fill(0,i,i+4);
+      return r;
+    };
+    return {width:w,height:h,getContext:()=>x};
+  };
+  const result=await recognizeImage({},640,3000,deps);
+  assert.equal(result.lines.length,4);
+});

@@ -1,6 +1,14 @@
-# Yayımlanmamış değişiklikler
+# Manga Çeviri 0.6.0
 
-- Hibrit modda TranslateGemma'ya gönderilecek satırlar anlam hatalarına göre seçilir: olumsuzluğu kaybolan ("I don't know" → "biliyorum"), aynı kelimede takılan ("dur dur dur"), içinde İngilizce kelime kalan, soru işareti düşen ve deyim ya da öbek fiil içeren ("give up", "get away with") satırlar önce incelenir. Sayfa başına tek istek ve 6 satır sınırı değişmedi. Gemma'nın düzeltmesi olumsuzluğu kaldırıyor veya takılıyorsa OPUS satırı korunur. Seçim değiştiği için hibrit önbellek kimliği `select-v6` oldu; hibrit sayfalar bir kez yeniden çevrilir.
+- Hibrit düzeltmede “No one” gibi olumsuz ifadeler korunur. İşareti değişen sayılar reddedilir. “HP-10” ve “−10 HP” aynı işaretle okunur.
+- Claude anahtarı değişirse eski anahtarı kullanan çeviri iptal edilir. Aynı anahtarı yeniden doğrulamak çeviriyi durdurmaz. Boş anahtarla gereksiz site izni istenmez. Daha önce sunucuya ulaşmış istekler ücretlendirilebilir.
+- OCR, şeffaf zeminleri beyaz üzerinde işler. Mevcut OCR kayıtları görseller yeniden açıldıkça yenilenir.
+- OPUS yeniden denerken görünürlük değişse bile aynı parça düzenini kullanır. Sekme kapanırken eski önbellek bağlantısını kapatma hatası giderildi.
+- Menü, okuyucu ve çoklu sekme testleri yeni modüllere uyarlandı.
+
+## Diğer yenilikler
+
+- Hibrit modda TranslateGemma'ya gönderilecek satırlar anlam hatalarına göre seçilir: olumsuzluğu kaybolan ("I don't know" → "biliyorum"), aynı kelimede takılan ("dur dur dur"), içinde İngilizce kelime kalan, soru işareti düşen ve deyim ya da öbek fiil içeren ("give up", "get away with") satırlar önce incelenir. Sayfa başına tek istek ve 6 satır sınırı değişmedi. Gemma'nın düzeltmesi olumsuzluğu kaldırıyor veya takılıyorsa OPUS satırı korunur. Seçim değiştiği için hibrit önbellek kimliği `select-v7` oldu; hibrit sayfalar bir kez yeniden çevrilir.
 
 - Claude süre sınırı artık yanıtın tamamına uygulanmıyor: yanıt 90 saniyede başlamalı, akış 60 saniyeden uzun susmamalı, toplam en fazla 4 dakika (servis çalışanının 5 dakikalık sınırının altında). Önceden 90 saniyeyi aşan uzun sayfalar, akış sürerken bile kesiliyordu.
 - Chrome yerleşik çevirisi offscreen belgesinde çalışırken iptal edilen görselin çevirisi de durur. Önceden kaydırıp geçilen ya da bölüm değişince bırakılan görseller arka planda çevrilmeye devam ediyor, sıradaki görselleri bekletiyordu.
@@ -14,7 +22,7 @@
 - Ollama ve Claude istekleri artık akışlı (stream) gelir ve servis çalışanı uzun çeviri sürerken her 20 saniyede bir canlı tutulur. Önceden yanıt 30 saniyeden uzun sürünce Chrome arka planı kapatabiliyor, çeviri yarıda kalıyordu. Claude akışı yarıda koparsa o ana kadarki kullanım yine sayaca yazılır ve hata açıkça gösterilir.
 - 24 MB görsel sınırı artık indirme sırasında uygulanır. Sunucu boyut bildirmese ya da yanlış bildirse de sınır aşıldığı anda indirme kesilir; çok büyük bir görsel önce tamamen belleğe indirilmez.
 - Genel sözlük artık kaydedilmeden önce denetlenir. 64'ten fazla terim, boş kaynak veya hedef, 80 karakterden uzun ya da tekrarlanan terim varsa sözlük kaydedilmez ve sorunlu ilk satır menüde gösterilir. Önceden bu satırlar sessizce atılıyordu. Seri sözlüğü de aynı açıklamayı gösterir.
-- Claude ayarlarında **harcama sayacı** var. Eklentinin gönderdiği her ücretli Claude isteğinin giriş ve çıkış token sayısı toplanır ve Anthropic liste fiyatıyla yaklaşık dolar karşılığı gösterilir. Kesilen veya reddedilen yanıtlar da ücretlendirildiği için sayılır. **Sayacı sıfırla** ile yeni bir dönem başlatılabilir. Kesin tutar Claude Console faturasındadır.
+- Claude ayarlarında **harcama sayacı** var. Eklentinin gönderdiği her ücretli Claude isteğinin giriş ve çıkış token sayısı toplanır ve Anthropic liste fiyatıyla yaklaşık dolar karşılığı gösterilir. Kesilen yanıtlarda yalnızca alınabilen kullanım bilgisi sayılır. **Sayacı sıfırla** ile yeni bir dönem başlatılabilir. Kesin tutar Claude Console faturasındadır.
 - Claude API anahtarı artık `chrome.storage.local`'da değil, eklentinin kendi kökenindeki ayrı bir IndexedDB deposunda (`claude-key-store.js`) tutulur. `chrome.storage.local` okuma sitelerindeki içerik betiklerine de açıktı ve değişiklik olayları anahtarı o sekmelere taşıyordu. Eski sürümden kalan anahtar güncellemeden sonra ve ilk okumada bir kez taşınır ve eski yerinden silinir. Sitelere yalnızca gizli olmayan "doğrulandı" zaman damgası görünür.
 
 # Manga Çeviri 0.5.1

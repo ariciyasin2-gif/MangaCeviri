@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Manga Çeviri",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "İngilizce manga görsellerini aşağı kaydırdıkça Türkçeye çevirir.",
   "minimum_chrome_version": "116",
   "permissions": [

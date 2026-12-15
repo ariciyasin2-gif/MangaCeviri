@@ -19,13 +19,13 @@ new (require('vm').Script)(popupScript);
   const changedListeners=[];
   const series = {key:'fixture',label:'Alpha',glossary:{}};
   let pairs = [{en:'Find the key!',tr:'Anahtarı bul!'}];
-  const status=()=>({series,settings:structuredClone(db['mangaflow.settings']),total:0,queued:0,running:0,done:0,failed:0,errors:[],warnings:[]});
+  const status=()=>({series,settings:structuredClone(db['mangaflow.settings']),total:0,queued:0,running:0,done:0,failed:0,...window.testProgress,errors:[],warnings:[]});
   window.chrome={
    storage:{onChanged:{addListener:listener=>changedListeners.push(listener)},local:{
     get:async keys=>{if(keys==null)return structuredClone(db);const out={};for(const k of typeof keys==='string'?[keys]:Array.isArray(keys)?keys:Object.keys(keys)){if(Object.hasOwn(db,k))out[k]=structuredClone(db[k]);else if(!Array.isArray(keys)&&typeof keys==='object')out[k]=keys[k];}return out;},
     set:async obj=>{Object.assign(db,structuredClone(obj));},remove:async keys=>{for(const k of typeof keys==='string'?[keys]:keys)delete db[k];}
    }},
-   permissions:{request:async()=>window.allowPermission},
+   permissions:{request:async()=>{window.permissionCount=(window.permissionCount||0)+1;return window.allowPermission}},
    tabs:{query:async()=>[{id:1}],get:async()=>({url:'https://reader.example:8443/page'}),sendMessage:async(_id,message)=>{
     if(message.type==='chapterPreview') return {ok:true,pairs};
     if(message.type==='clearChapter') pairs=[];
@@ -134,6 +134,10 @@ new (require('vm').Script)(popupScript);
  await button.click();await page.waitForFunction(()=>document.querySelector('#toggleGemma').getAttribute('aria-pressed')==='false');assert.equal(await mode.inputValue(),'claude');
  console.log('PASS Gemma, Claude üzerinden açılıp kapatıldığında Claude seçimi korunur.');
 
+ const beforePermissions=await page.evaluate(()=>window.permissionCount);
+ await page.locator('#saveClaude').click();
+ await page.waitForFunction(()=>document.querySelector('#claudeNote').textContent.includes('Önce API'));
+ assert.equal(await page.evaluate(()=>window.permissionCount),beforePermissions);
  const fakeKey=['sk','ant','x'.repeat(24)].join('-');
  await page.locator('#claudeKey').fill(fakeKey);await page.locator('#saveClaude').click();
  await page.waitForFunction(()=>document.querySelector('#claudeNote').textContent.includes('doğrulanamadı'));
@@ -197,7 +201,9 @@ new (require('vm').Script)(popupScript);
  assert.equal(await page.evaluate(()=>!!window.injected),false);
  assert.equal(await page.evaluate(async()=>Object.hasOwn(await chrome.storage.local.get('mangaflow.readerOrigins'),'mangaflow.readerOrigins')),false);
  console.log('PASS Site izni reddedilince eklenti çalıştırılmadı ve site kaydedilmedi.');
- const text=await page.evaluate(()=>{renderProgress({total:3,done:2,partial:1});return document.querySelector('#progressText').textContent;});
+ await page.evaluate(()=>{window.testProgress={total:3,done:2,partial:1};});
+ await page.waitForFunction(()=>document.querySelector('#progressText').textContent.includes('1 kısmi'));
+ const text=await page.locator('#progressText').textContent();
  assert.match(text,/1 kısmi/);
  assert.doesNotMatch(text,/hazır/);
  console.log('PASS Eksik çeviri menüde kısmi gösterildi.');

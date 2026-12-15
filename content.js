@@ -35,7 +35,7 @@
   // OCR önbelleği sürüm taşır; model değişince eski sonuçlar kullanılmaz.
   class RealOcr {
     id = 'PP-OCR (PaddleOCR) / İngilizce';
-    version = 'ppocr-v6tdet-en5rec-v3';
+    version = 'ppocr-v6tdet-en5rec-v4';
     recognize(data, signal) {
       return engine('ocr', {data}, signal);
     }
@@ -771,6 +771,7 @@
     constructor(deps) {
       this.deps = deps;
       this.partials = new Map();
+      this.opusPlans = new Map();
       this.claudeProgress = new Map();
       this.resumable = new Map();
     }
@@ -1017,9 +1018,16 @@
           } : undefined;
           let job;
           try {
+            // Yeniden denemede ilk parçalama düzenini koru. Önbellek parçaları bu sınırlara bağlı.
+            let plan = claude ? [256] : planFor(expected.id,isVisible());
+            if (expected.id === 'opus') {
+              plan = this.opusPlans.get(identity) ?? plan;
+              this.opusPlans.set(identity, plan);
+              if (this.opusPlans.size > 40) this.opusPlans.delete(this.opusPlans.keys().next().value);
+            }
             job = await translateProgressively({request,bubbles,translator,cache,expected,signal,expand,extra,
               partials:claude ? undefined : this.partials,priorTranslations:savedBatch?.translations,
-              plan:claude?[256]:planFor(expected.id,isVisible()),
+              plan,
               onPartial:onPartial ? result=>{
                 abortIfNeeded(signal);
                 timing.firstPartialMs ??= performance.now()-timing.started;
@@ -1034,6 +1042,7 @@
           }
           abortIfNeeded(signal);
           response=job.full;
+          if (job.complete) this.opusPlans.delete(identity);
           responseIdentity=!savedBatch || savedBatch.contextIdentity===identity ? identity : null;
           if (!responseIdentity) mixedContext=true;
           if (job.complete && responseIdentity && !response.translations.includes(null)) {
@@ -1709,7 +1718,7 @@
       queue.cancelAll({ includeRunning: true });previewQueue.cancelAll({ includeRunning: true });previewTranslator?.local?.destroy();
       clearInterval(feeder);
       overlay.destroy();translator.local?.destroy();
-      void cache.close();
+      // RemoteCache bağlantısını arka plan yönetir.
     }
     const initialGeneration = generation;
     void loadSettings().catch(() => DEFAULT_SETTINGS).then(async (s) => {
@@ -1728,8 +1737,7 @@
     function applyPower(enabled) {
       if (enabled) stopPage ??= startPage(destroy);
       else {
-        stopPage?.();
-        stopPage = undefined;
+        try { stopPage?.(); } finally { stopPage = undefined; }
       }
     }
     function onStorage(changes, area) {

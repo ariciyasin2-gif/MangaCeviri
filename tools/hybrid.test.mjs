@@ -196,3 +196,13 @@ test('Gemma düzeltmesi olumsuzluğu kaldırır veya takılırsa OPUS satırı k
   assert.equal(acceptable('Seni yalnız bırakabilirim.',b,{},'Yalnız gitmene izin veremem.',[]),false);
   assert.equal(acceptable('Gitme gitme gitme yalnız.',{text:'Do not go there alone, please.'},{},'Oraya yalnız gitme lütfen.',[]),false);
 });
+
+test('No one olumsuzdur, No, wait! ünlemi olumsuz fiil gerektirmez',()=>{
+  const {acceptable,risk}=globalThis.MangaFlowHybrid;
+  const b={text:'No one can enter.'};
+  assert.equal(risk(b,'Herkes girebilir.',{}),5);
+  assert.equal(acceptable('Herkes girebilir.',b,{},'Kimse giremez.',[]),false);
+  assert.equal(acceptable('Kimse giremez.',b,{},'Herkes girebilir.',[]),true);
+  assert.equal(acceptable('Dur, bekle!',{text:'No, wait!'},{},'Hayır, bekle!',[]),true);
+  assert.equal(acceptable('Ya +10 HP alırsam?',{text:'What if I get -10 HP?'},{},'Ya -10 HP alırsam?',[]),false);
+});
