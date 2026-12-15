@@ -3,6 +3,8 @@ import './chrome-translator.js';
 const C = globalThis.MangaFlowTranslation;
 // Toplu istek sınırı: kaynak ve çeviri birlikte 2048 token'lık bağlama rahat sığmalı.
 const GEMMA_REVISION = '-batch3-context3-quality1', GEMMA_BATCH_CHARS = 1200, MODEL_INFO_TTL = 15000;
+// Hibrit sayfa başına tek istek atar. hybrid-translator.js içindeki REVIEW_LINES ve REVIEW_CHARS ile aynı kalmalı.
+const HYBRID_LINES = 6, HYBRID_CHARS = 1200;
 // Yalnızca bütün replik eşleşir; cümle içindeki gerçek/literal kullanıma dokunulmaz.
 const IDIOMS = new Map([["i'm all ears", 'Seni dinliyorum.'], ['long time no see', 'Uzun zamandır görüşmüyoruz!'], ["you're pulling my leg", 'Benimle dalga geçiyorsun!']]);
 const idiomKey = text => text.trim().toLowerCase().replace(/[’‘]/g, "'").replace(/[.!?]+$/g, '').trim();
@@ -40,7 +42,7 @@ export class OllamaClient {
   reviewInput(raw,engine,context) {
     const Ctx=C.normalizeRequest(raw);
     const lines=Ctx.balloons.map(b=>b.text.replace(/\s+/g,' '));
-    if(lines.length>2 || lines.join('\n').length>810)throw Error('Hibrit istek sınırı aşıldı.');
+    if(lines.length>HYBRID_LINES || lines.join('\n').length>HYBRID_CHARS)throw Error('Hibrit istek sınırı aşıldı.');
     const previous=(Array.isArray(context)?context:typeof context==='string'?[context]:[]).slice(-3).map(x=>String(x).replace(/\s+/g,' ').trim()).filter(x=>x&&x.length<=400);
     const terms=Object.entries(Ctx.glossary).filter(([k])=>C.termRegex([k]).test(lines.join(' ')));
     const prompt=(terms.length?'Use these terms; Turkish suffixes may be added: '+JSON.stringify(terms)+'\n':'')+(previous.length?'Earlier English dialogue for context only; do not translate it:\n'+previous.join('\n')+'\n\n':'')+
@@ -61,7 +63,7 @@ export class OllamaClient {
     const answer=await this.json(settings.ollamaEndpoint,'/api/chat',{
       model:engine.model,stream:false,keep_alive:(globalThis.navigator?.deviceMemory||4)<=8?0:'2m',
       messages:[{role:'user',content:prompt}],
-      options:{temperature:0,seed:42,num_ctx:2048,num_predict:Math.min(512,64+Math.ceil(input.join('').length*.85))}
+      options:{temperature:0,seed:42,num_ctx:2048,num_predict:Math.min(896,64+Math.ceil(input.join('').length*.85))}
     },signal);
     signal?.throwIfAborted();
     const output=String(answer.message?.content||'').trim().split(/\n+/).map(line=>line.trim()).filter(Boolean);

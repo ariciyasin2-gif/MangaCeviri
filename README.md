@@ -28,7 +28,7 @@ Canlı Claude isteği ve gerçek bir manga sitesinde uzun süreli okuma bu sür�
 
 ### 0.4.9 ile gelenler (0.4.7–0.4.9)
 
-- **Hibrit mod** uzun sayfalarda önce OPUS-MT çevirilerini gösterir. Altı replikten en fazla ikisini yerel TranslateGemma inceler. Gerektiğinde bir önceki İngilizce balon bağlam sağlar. Sayı, isim veya terim denetiminde reddedilen bir öneri geçerli çevirinin üzerine yazılmaz.
+- **Hibrit mod** uzun sayfalarda önce OPUS-MT çevirilerini gösterir. Sayfadaki en riskli replikler (en fazla 6 replik ve 1.200 karakter) tek istekte yerel TranslateGemma tarafından incelenir. Gerektiğinde bir önceki İngilizce balon bağlam sağlar. Sayı, isim veya terim denetiminde reddedilen bir öneri geçerli çevirinin üzerine yazılmaz.
 - **Hız** için 16 yaygın replik ve 11 fiil kalıbı tam eşleşmede doğrudan çevrilir. Tekrarlanan replik ve incelemeler yeniden kullanılır. Tamamı önbellekte olan görsellerde modeller yeniden açılmaz.
 - **İsimler ve terimler** altında her seri için özel sözlük kaydedebilirsiniz. Seri sözlüğü genel sözlüğe göre önceliklidir.
 - **Claude bölüm hafızası** başlangıçta kapalıdır. Açarsanız aynı bölümdeki önceki 3, 6 veya 12 balonun İngilizce ve Türkçe metni Anthropic’e gönderilebilir. Kullanım maliyeti artabilir. Geçmişi menüden görüntüleyebilir veya temizleyebilirsiniz.
