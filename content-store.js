@@ -290,6 +290,71 @@
     }
   }
 
+  // Sayfa betikleri sitenin IndexedDB alanını okuyup değiştirebilir. Bu yüzden içerik betiği önbelleği
+  // kendisi tutmaz; kayıtlar eklentinin kendi kökeninde, arka plandaki Cache içinde durur.
+  const CACHE_STORES = ["ocr", "tr"], CACHE_VALUE_LIMIT = 4 * 1024 * 1024;
+  function cacheRequest(m) {
+    if (!CACHE_STORES.includes(m?.op === "clear" ? "ocr" : m?.store)) throw Error("Geçersiz önbellek bölümü.");
+    if (m.op === "clear") return {op: "clear"};
+    if (typeof m.key !== "string" || !m.key || m.key.length > 512) throw Error("Geçersiz önbellek anahtarı.");
+    if (typeof m.version !== "string" || m.version.length > 256) throw Error("Geçersiz önbellek sürümü.");
+    if (m.op === "get") return {op: "get", store: m.store, key: m.key, version: m.version};
+    if (m.op !== "put") throw Error("Geçersiz önbellek işlemi.");
+    const size = JSON.stringify(m.value ?? null).length;
+    if (m.value === void 0 || size > CACHE_VALUE_LIMIT) throw Error("Önbellek kaydı çok büyük veya boş.");
+    return {op: "put", store: m.store, key: m.key, value: m.value, version: m.version};
+  }
+  async function serveCache(cache, m) {
+    const r = cacheRequest(m);
+    if (r.op === "get") return {ok: true, value: await cache.get(r.store, r.key, r.version) ?? null};
+    if (r.op === "put") await cache.put(r.store, r.key, r.value, r.version);
+    else await cache.clear();
+    return {ok: true};
+  }
+  class RemoteCache {
+    constructor(send = (m) => chrome.runtime.sendMessage(m), warn = (e) => console.warn("MangaÇeviri önbelleği:", e?.message || e)) {
+      this.send = send;
+      this.warn = warn;
+    }
+    async call(m) {
+      const r = await this.send({type: "translationCache", ...m});
+      if (!r?.ok) throw Error(r?.error || "Önbellek yanıt vermedi.");
+      return r;
+    }
+    // Önbellek erişilemezse çeviri durmaz: okuma boş döner, yazma atlanır. Temizleme hatası kullanıcıya gösterilir.
+    async get(store, key, version) {
+      try { return (await this.call({op: "get", store, key, version})).value ?? void 0; }
+      catch (e) { this.warn(e); return void 0; }
+    }
+    async put(store, key, value, version) {
+      try { await this.call({op: "put", store, key, value, version}); }
+      catch (e) { this.warn(e); }
+    }
+    async clear() { await this.call({op: "clear"}); }
+  }
+  /** Eski sürümlerin sitenin kendi kökeninde bıraktığı önbelleği siler; yalnızca bizim biçimimizdeki veritabanına dokunur. */
+  async function removeSiteCache(idb = globalThis.indexedDB, name = "mangaflow") {
+    if (!idb?.databases) return false;
+    const list = await idb.databases();
+    if (!list.some((d) => d.name === name)) return false;
+    const db = await new Promise((resolve, reject) => {
+      const open = idb.open(name);
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+      open.onblocked = () => reject(Error("blocked"));
+    });
+    const ours = CACHE_STORES.every((s) => db.objectStoreNames.contains(s)) && db.objectStoreNames.length === CACHE_STORES.length;
+    db.close();
+    if (!ours) return false;
+    await new Promise((resolve, reject) => {
+      const del = idb.deleteDatabase(name);
+      del.onsuccess = resolve;
+      del.onerror = () => reject(del.error);
+      del.onblocked = resolve;
+    });
+    return true;
+  }
+
   // Düzeltmeler sayfanın IndexedDB alanına veya model istemlerine eklenmez.
   class Corrections {
     constructor(storage, prefix) {
@@ -324,5 +389,5 @@
       return this.chain;
     }
   }
-  root.MangaFlowStore = {Cache, TaskQueue, PermanentError, Corrections};
+  root.MangaFlowStore = {Cache, RemoteCache, serveCache, removeSiteCache, TaskQueue, PermanentError, Corrections};
 })(globalThis);
