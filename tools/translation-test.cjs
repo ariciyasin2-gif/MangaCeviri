@@ -3,6 +3,16 @@ const scope={URL,console};vm.runInNewContext(fs.readFileSync(path.join(__dirname
 const tests=[];async function test(name,fn){await fn();tests.push({name,status:'geçti'});console.log('PASS',name);}
 (async()=>{
 const request={balloons:[{id:'a',text:'Jinwoo, stay behind me! We have 3 minutes.'},{id:'b',text:'I will protect the shadow army.'}],glossary:{Jinwoo:'Jinwoo','shadow army':'gölge ordusu'}};
+await test('Görsel 24 MB sınırı indirme bitmeden uygulanır',async()=>{
+ const small=new Response(new Uint8Array([1,2,3]));assert.deepEqual([...await C.readLimited(small,10)],[1,2,3]);
+ let pulled=0,cancelled=false;
+ const endless=new Response(new ReadableStream({pull(c){pulled++;c.enqueue(new Uint8Array(4));},cancel(){cancelled=true;}}));
+ await assert.rejects(()=>C.readLimited(endless,10),e=>e.tooLarge&&/sınırını aşıyor/.test(e.message));
+ assert.ok(cancelled);assert.ok(pulled<=4);
+ const declared=new Response(new Uint8Array(4),{headers:{'content-length':'999'}});
+ await assert.rejects(()=>C.readLimited(declared,10),e=>e.tooLarge);
+ assert.equal(C.IMAGE_LIMIT,24*1024*1024);
+});
 await test('Sözlükte kaydedilemeyecek satır açıklanır, geçerli sözlük sessiz kalır',()=>{
  assert.equal(C.glossaryProblem('Jinwoo = Jinwoo\nshadow army = gölge ordusu\n\n'),'');
  assert.equal(C.glossaryProblem(''),'');
