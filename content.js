@@ -783,8 +783,8 @@
       try {
         const response = await fetch(url, {signal});
         if (!response.ok) throw Error('HTTP ' + response.status);
-        const blob = await response.blob();
-        if (blob.size > 24 * 1024 * 1024) throw new PermanentError('Görsel 24 MB sınırını aşıyor');
+        const bytes = await Contract.readLimited(response).catch(e => { throw e.tooLarge ? new PermanentError(e.message) : e; });
+        const blob = new Blob([bytes], {type: response.headers.get('content-type') || ''});
         data = await new Promise((resolve, reject) => {
           const reader = new FileReader();
           reader.onload = () => resolve(reader.result);
@@ -1516,6 +1516,9 @@
         hybridStats=null;
         const seriesChanged = next.series !== scope.series;
         scope = next;
+        // Adres güncellenmeden önce eklenen yeni bölüm görselleri eski bölüm damgasını almıştı; onlar da yeni bölüme geçer.
+        for (const [img, state] of watcher.states)
+          if (img.isConnected && Memory.joinsNewChapter(img.getBoundingClientRect(), completedElements.has(img))) chapterOf.set(state, scope.chapter);
         memory.clear();
         stitchCache.clear();
         pipeline.resumable.clear();

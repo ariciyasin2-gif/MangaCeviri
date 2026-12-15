@@ -1,5 +1,6 @@
 import './translation-contract.js';
 import './chrome-translator.js';
+import { readLines } from './stream-lines.js';
 const C = globalThis.MangaFlowTranslation;
 // Toplu istek sınırı: kaynak ve çeviri birlikte 2048 token'lık bağlama rahat sığmalı.
 const GEMMA_REVISION = '-batch3-context3-quality1', GEMMA_BATCH_CHARS = 1200, MODEL_INFO_TTL = 15000;
@@ -18,8 +19,29 @@ export class OllamaClient {
     catch (e) { if (signal?.aborted) throw new DOMException('İptal edildi', 'AbortError'); if (timeout.aborted) throw Error('Ollama yanıtı zaman aşımına uğradı (' + (body ? '180' : '5') + ' saniye).'); throw Error('Ollama bağlantısı kurulamadı. Adresi ve tarayıcının yerel ağ erişimini kontrol edin. Teknik ayrıntı: ' + e.name + ': ' + e.message); }
     if (response.status === 403) throw Error('Ollama erişimi reddetti (403). OLLAMA_ORIGINS içine yalnızca bu eklentinin chrome-extension:// kimliğini ekleyip Ollama’yı yeniden başlatın.');
     if (!response.ok) throw Error('Ollama HTTP ' + response.status + (response.status === 404 ? ': Seçilen model yüklü değil; önce ollama pull komutunu çalıştırın.' : '')); 
-    const text = await response.text(); if (text.length > 1024 * 1024) throw Error('Ollama yanıtı güvenli boyut sınırını aştı.');
-    try { return JSON.parse(text); } catch { throw Error('Ollama geçerli JSON yanıtı döndürmedi.'); }
+    try {
+      if (body?.stream && /ndjson/i.test(response.headers.get('content-type') || '')) return await this.collect(response);
+      const text = await response.text(); if (text.length > 1024 * 1024) throw Error('Ollama yanıtı güvenli boyut sınırını aştı.');
+      try { return JSON.parse(text); } catch { throw Error('Ollama geçerli JSON yanıtı döndürmedi.'); }
+    } catch (e) {
+      if (signal?.aborted) throw new DOMException('İptal edildi', 'AbortError');
+      if (timeout.aborted) throw Error('Ollama yanıtı zaman aşımına uğradı (' + (body ? '180' : '5') + ' saniye).');
+      throw e;
+    }
+  }
+  // Akışlı sohbet yanıtındaki parçaları birleştirir. Son parça süreleri ve done/done_reason bilgisini taşır;
+  // bağlantı done:true gelmeden koparsa sonuç done:false kalır ve çağıran onu kesik sayar.
+  async collect(response) {
+    let content = '', last = null;
+    await readLines(response, line => {
+      if (!line.trim()) return;
+      let part; try { part = JSON.parse(line); } catch { throw Error('Ollama geçerli JSON yanıtı döndürmedi.'); }
+      if (part.error) throw Error('Ollama hatası: ' + String(part.error).slice(0, 200));
+      content += part.message?.content || '';
+      last = part;
+    }, 1024 * 1024, 'Ollama yanıtı güvenli boyut sınırını aştı.');
+    if (!last) throw Error('Ollama boş yanıt döndürdü.');
+    return { ...last, done: last.done === true, message: { role: 'assistant', ...last.message, content } };
   }
   async describe(raw, signal) {
     const o = C.options(raw); if (!o.ollamaEnabled) throw Error('Ollama bağlantısı kapalı. Önce ayarlardan açıkça etkinleştirin.');
@@ -61,7 +83,7 @@ export class OllamaClient {
     const cached=this.cachedReview(raw,engine,context);
     if(cached)return cached;
     const answer=await this.json(settings.ollamaEndpoint,'/api/chat',{
-      model:engine.model,stream:false,keep_alive:(globalThis.navigator?.deviceMemory||4)<=8?0:'2m',
+      model:engine.model,stream:true,keep_alive:(globalThis.navigator?.deviceMemory||4)<=8?0:'2m',
       messages:[{role:'user',content:prompt}],
       options:{temperature:0,seed:42,num_ctx:2048,num_predict:Math.min(896,64+Math.ceil(input.join('').length*.85))}
     },signal);
@@ -83,7 +105,7 @@ export class OllamaClient {
       const key = JSON.stringify([engine.version, text]);
       if (this.memo.has(key)) { metrics.memoHits++; return this.memo.get(key); }
       metrics.requests++;
-      const reply = await this.json(o.ollamaEndpoint, '/api/chat', { model: o.ollamaModel, stream: false, messages: [{ role: 'user', content: C.gemmaPrompt(text) }], keep_alive: '5m', options: { temperature: 0, seed: 42, num_ctx: 2048, num_predict: 512 } }, signal);
+      const reply = await this.json(o.ollamaEndpoint, '/api/chat', { model: o.ollamaModel, stream: true, messages: [{ role: 'user', content: C.gemmaPrompt(text) }], keep_alive: '5m', options: { temperature: 0, seed: 42, num_ctx: 2048, num_predict: 512 } }, signal);
       metrics.loadMs += (reply.load_duration || 0) / 1e6; metrics.evalMs += (reply.eval_duration || 0) / 1e6;
       const result = { text: String(reply.message?.content || ''), cut: reply.done === false || reply.done_reason === 'length' };
       if (signal?.aborted) throw new DOMException('İptal edildi', 'AbortError');
