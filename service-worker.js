@@ -199,6 +199,13 @@ chrome.runtime.onInstalled.addListener(()=>void register());
 // Güncellemeden sonra eski sürümün chrome.storage.local'da bıraktığı anahtarı hemen eklentiye özel depoya taşı.
 chrome.runtime.onInstalled.addListener(()=>void claudeKeys.get().catch(()=>{}));
 chrome.runtime.onStartup.addListener(()=>void register());
+// Chrome, 30 saniye olay ya da eklenti API çağrısı görmeyen servis çalışanını kapatır. Uzun Ollama veya Claude çevirisi
+// sürerken her 20 saniyede zararsız bir API çağrısı bu süreyi sıfırlar; son iş bitince durur.
+let busyJobs=0,heartbeat=null;
+async function keepAlive(work){
+  if(busyJobs++===0)heartbeat=setInterval(()=>void chrome.runtime.getPlatformInfo().catch(()=>{}),20000);
+  try{return await work;}finally{if(--busyJobs===0){clearInterval(heartbeat);heartbeat=null;}}
+}
 const ollamaClient=new OllamaClient(),ollamaJobs=new Map();
 let hybridLane=Promise.resolve();
 chrome.runtime.onMessage.addListener((m,s,reply)=>{
@@ -208,7 +215,7 @@ const fromOffscreen=s.url===chrome.runtime.getURL('offscreen.html');
 if(s.id!==chrome.runtime.id||(hybrid ? !(fromOffscreen || (s.tab && m.operation==='describe') || (s.tab && m.type==='hybridCancel')) : !(s.url?.startsWith(chrome.runtime.getURL(''))||(m.type==='clearEngineCache'&&s.tab)))){reply({ok:false,error:'Ollama yalnızca eklenti arayüzünden veya yerel motorundan çağrılabilir.'});return false;}
 const jobKey=hybrid?'hybrid-'+(fromOffscreen?'engine':s.tab.id)+'-'+m.requestId:m.requestId;
 if(m.type==='ollamaCancel'||m.type==='hybridCancel'){ollamaJobs.get(jobKey)?.abort();reply({ok:true});return false;}
-(async()=>{if(m.type==='clearEngineCache'){
+keepAlive((async()=>{if(m.type==='clearEngineCache'){
  if(!s.tab&&s.url?.split(/[?#]/)[0]!==chrome.runtime.getURL('popup/popup.html'))throw Error('Önbellek temizleme yalnızca eklentiden yapılabilir.');
  ollamaClient.clearCache();if(await chrome.offscreen.hasDocument()){const r=await chrome.runtime.sendMessage({target:'engine',op:'clearEngineCache'});if(!r?.ok)throw Error(r?.error||'Yerel motor önbelleği temizlenemedi.');}return {ok:true};
 }
@@ -240,7 +247,7 @@ if(hybrid && m.operation==='refine'){
   return {ok:true,result};
 }
 const result=m.type==='ollamaProbe'||m.operation==='describe'?await ollamaClient.describe(o,signal):await ollamaClient.translate(m.request,o,signal,m.expected);return {ok:true,result};}finally{ollamaJobs.delete(id);}
-})().then(reply).catch(e=>reply({ok:false,error:e.message||String(e)}));return true;});
+})()).then(reply).catch(e=>reply({ok:false,error:e.message||String(e)}));return true;});
 
 // İsteğe bağlı Claude API çevirisi: anahtar yalnızca burada okunur; içerik betiği yalnızca metin ve balon kırpıntılarını gönderir.
 // Harcama sayacı: her ücretli yanıtın token sayısı sırayla toplanır; eşzamanlı yanıtlar birbirinin kaydını ezmez.
@@ -294,7 +301,7 @@ chrome.runtime.onMessage.addListener((m,s,reply) => {
   const controller=new AbortController(), id=m.requestId||crypto.randomUUID();
   if (!status) claudeJobs.set(id,controller);
   let usedKey;
-  (async () => {
+  keepAlive((async () => {
     const power=await requireEnabled();
     const signal=AbortSignal.any([power,controller.signal]);
     if (probe && s.url?.split(/[?#]/)[0]!==chrome.runtime.getURL('popup/popup.html'))
@@ -315,7 +322,7 @@ chrome.runtime.onMessage.addListener((m,s,reply) => {
     signal.throwIfAborted();
     usedKey=key;
     return {ok:true,result:await claudeClient.translate(key,model,request,m.crops||{},signal)};
-  })().then(reply).catch(async e => {
+  })()).then(reply).catch(async e => {
     const error=e.message||String(e);
     const code=e instanceof ClaudeSetupError || e.status===401 || e.status===403 ? 'credential' : undefined;
     if (status) reply({ok:true,result:{ready:false,reason:error,code}});

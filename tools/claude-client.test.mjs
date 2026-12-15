@@ -83,3 +83,24 @@ test('Harcama sayacı liste fiyatıyla toplar ve fiyatsız modeli ayrı sayar',a
  assert.match(usageSummary(total),/2 istek, 30\.010 giriş ve 4\.002 çıkış tokenı\. Yaklaşık 0,005 \$ \(1 istek fiyatsız modelde\)\./);
  assert.equal(usageSummary(emptyUsage()),'Henüz ücretli Claude isteği yok.');
 });
+
+// Akış parçaları satır ve UTF-8 karakter ortasından bölünür; gerçek ağda da böyle gelebilir.
+const chunked=(text,type)=>{const bytes=new TextEncoder().encode(text);return new Response(new ReadableStream({start(c){for(let i=0;i<bytes.length;i+=7)c.enqueue(bytes.slice(i,i+7));c.close();}}),{headers:{'content-type':type}});};
+const sse=events=>chunked(events.map(e=>'event: '+e.type+'\ndata: '+JSON.stringify(e)+'\n\n').join(''),'text/event-stream; charset=utf-8');
+test('Claude akışlı yanıtı birleştirilir, kullanım bildirilir ve kesik akış hata sayılır',async()=>{
+ const text=JSON.stringify({translations:[{id:'1',text:'Nereye gidiyorsun? Çabuk ol!'}]});
+ const events=[{type:'message_start',message:{usage:{input_tokens:30,output_tokens:1}}},{type:'content_block_start',index:0,content_block:{type:'text',text:''}},
+  ...text.match(/.{1,9}/gs).map(t=>({type:'content_block_delta',index:0,delta:{type:'text_delta',text:t}})),{type:'content_block_stop',index:0},
+  {type:'message_delta',delta:{stop_reason:'end_turn'},usage:{output_tokens:14}},{type:'message_stop'}];
+ const seen=[];let sent;
+ const ok=new ClaudeClient(async(_u,init)=>{sent=JSON.parse(init.body);return sse(events);},(m,u)=>seen.push(u));
+ const r=await ok.translate('test-credential',model,request);
+ assert.equal(sent.stream,true);assert.equal(r.translations[0],'Nereye gidiyorsun? Çabuk ol!');
+ assert.deepEqual(seen,[{input_tokens:30,output_tokens:14}]);assert.equal(r.metrics.outputTokens,14);
+ const cut=new ClaudeClient(async()=>sse([...events.slice(0,-2),{type:'message_delta',delta:{stop_reason:'max_tokens'},usage:{output_tokens:8000}}]),(m,u)=>seen.push(u));
+ await assert.rejects(()=>cut.translate('test-credential',model,request),/kesildi/);assert.equal(seen.at(-1).output_tokens,8000);
+ const dropped=new ClaudeClient(async()=>sse(events.slice(0,4)),(m,u)=>seen.push(u));
+ await assert.rejects(()=>dropped.translate('test-credential',model,request),/yarıda kesildi/);assert.equal(seen.length,3);
+ const failed=new ClaudeClient(async()=>sse([events[0],{type:'error',error:{type:'overloaded_error',message:'Overloaded'}}]),(m,u)=>seen.push(u));
+ await assert.rejects(()=>failed.translate('test-credential',model,request),/yoğun/);assert.equal(seen.length,4);
+});
