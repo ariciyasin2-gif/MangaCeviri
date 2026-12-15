@@ -105,3 +105,25 @@ test('Claude akışlı yanıtı birleştirilir, kullanım bildirilir ve kesik ak
  const failed=new ClaudeClient(async()=>sse([events[0],{type:'error',error:{type:'overloaded_error',message:'Overloaded'}}]),(m,u)=>seen.push(u));
  await assert.rejects(()=>failed.translate('test-credential',model,request),/yoğun/);assert.equal(seen.length,4);
 });
+
+// Süre sınırı beklemeye uygulanır: yavaş ama ilerleyen akış kesilmez, susan akış ve başlamayan yanıt kesilir.
+test('Claude süre sınırı yanıtın tamamına değil beklemeye uygulanır',async()=>{
+ const text=JSON.stringify({translations:[{id:'1',text:'Nereye gidiyorsun?'}]});
+ const events=[{type:'message_start',message:{usage:{input_tokens:5}}},...text.match(/.{1,6}/gs).map(t=>({type:'content_block_delta',index:0,delta:{type:'text_delta',text:t}})),
+  {type:'message_delta',delta:{stop_reason:'end_turn'},usage:{output_tokens:9}}];
+ const slow=(list,gap,hang=false)=>async(_u,init)=>new Response(new ReadableStream({async start(c){
+  init.signal.addEventListener('abort',()=>{try{c.error(init.signal.reason);}catch{}});
+  for(const e of list){await new Promise(r=>setTimeout(r,gap));if(init.signal.aborted)return;c.enqueue(new TextEncoder().encode('data: '+JSON.stringify(e)+'\n\n'));}
+  if(!hang)c.close();}}),{headers:{'content-type':'text/event-stream'}});
+ const limits={start:80,idle:80,total:5000};
+ const steady=new ClaudeClient(slow(events,30),null,limits);
+ const started=Date.now(),r=await steady.translate('test-credential',model,request);
+ assert.equal(r.translations[0],'Nereye gidiyorsun?');assert.ok(Date.now()-started>limits.start*2,'akış başlangıç sınırından uzun sürmeli');
+ const stuck=new ClaudeClient(slow(events.slice(0,2),10,true),null,limits);
+ await assert.rejects(()=>stuck.translate('test-credential',model,request),/ilerlemiyor/);
+ const never=new ClaudeClient((_u,init)=>new Promise((_,no)=>init.signal.addEventListener('abort',()=>no(init.signal.reason))),null,limits);
+ await assert.rejects(()=>never.translate('test-credential',model,request),/başlamadı/);
+ const user=new AbortController(),cancelled=new ClaudeClient(slow(events,30,true),null,limits);
+ setTimeout(()=>user.abort(),40);
+ await assert.rejects(()=>cancelled.translate('test-credential',model,request,{},user.signal),{name:'AbortError'});
+});

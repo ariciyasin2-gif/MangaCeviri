@@ -3,6 +3,8 @@ import { readLines } from './stream-lines.js';
 const C = globalThis.MangaFlowTranslation;
 // İsteğe bağlı Claude API çevirisi. Anahtar yalnızca servis çalışanında okunur (claude-key-store.js); içerik betiğine ve durum bilgisine hiç girmez.
 const ENDPOINT = 'https://api.anthropic.com/v1/messages';
+// Bekleme sınırları (ms): yanıtın başlaması, akışta sessizlik ve toplam süre.
+const LIMITS = Object.freeze({ start: 90000, idle: 60000, total: 240000 });
 const SYSTEM = `You translate English manga, manhwa and webtoon speech balloons into natural, spoken Turkish.
 
 For each balloon you get the text read by OCR and, usually, a cropped picture of that balloon. OCR makes mistakes, especially with stylised fonts: when the picture shows different words than the OCR text, translate what the picture shows.
@@ -33,7 +35,7 @@ function parseJson(text) {
 }
 // Akışlı (SSE) yanıtı, akışsız yanıtla aynı biçimde bir mesaja çevirir. Akış hata olayıyla biterse ya da
 // message_delta gelmeden koparsa `error` doldurulur; o ana kadarki kullanım yine de bildirilir.
-async function readStream(response) {
+async function readStream(response, onActivity = () => {}) {
   const message = { content: [], stop_reason: null, usage: {} };
   let text = '', data = [], error = null;
   const event = () => {
@@ -45,7 +47,7 @@ async function readStream(response) {
     else if (e.type === 'message_delta') { if (e.delta?.stop_reason) message.stop_reason = e.delta.stop_reason; Object.assign(message.usage, e.usage); }
     else if (e.type === 'error') error = { type: e.error?.type || '', message: String(e.error?.message || 'akış hatası') };
   };
-  await readLines(response, line => { if (line === '') event(); else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, '')); }, 4 * 1024 * 1024, 'Claude yanıtı güvenli boyut sınırını aştı.');
+  await readLines(response, line => { onActivity(); if (line === '') event(); else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, '')); }, 4 * 1024 * 1024, 'Claude yanıtı güvenli boyut sınırını aştı.');
   event();
   if (text) message.content = [{ type: 'text', text }];
   if (!error && !message.stop_reason) error = { type: '', message: 'yanıt tamamlanmadan bağlantı kesildi' };
@@ -62,37 +64,50 @@ function friendly(status, message) {
 }
 
 export class ClaudeClient {
-  constructor(fetcher = (...a) => globalThis.fetch(...a), onUsage = null) { this.fetcher = fetcher; this.onUsage = onUsage; this.noFormat = new Set(); }
+  constructor(fetcher = (...a) => globalThis.fetch(...a), onUsage = null, limits = LIMITS) { this.fetcher = fetcher; this.onUsage = onUsage; this.noFormat = new Set(); this.limits = { ...LIMITS, ...limits }; }
   async call(key, body, signal) {
-    const timeout = AbortSignal.timeout(90000);
-    let response;
+    // Süre sınırı yanıtın tamamına değil, beklemeye uygulanır: yanıt 90 saniyede başlamalı, akış 60 saniyeden uzun
+    // susmamalı. Uzun sayfa akış sürdükçe kesilmez; servis çalışanının 5 dakikalık istek sınırı için toplam 4 dakika.
+    const { start: START_MS, idle: IDLE_MS, total: TOTAL_MS } = this.limits;
+    const stall = new AbortController(), total = AbortSignal.timeout(TOTAL_MS);
+    let timer, stalled = '';
+    const arm = (ms, why) => { clearTimeout(timer); timer = setTimeout(() => { stalled = why; stall.abort(); }, ms); };
+    const failed = () => {
+      if (signal?.aborted) return new DOMException('İptal edildi', 'AbortError');
+      if (stalled) return Error(stalled);
+      if (total.aborted) return Error('Claude yanıtı ' + Math.round(TOTAL_MS / 60000) + ' dakikada tamamlanmadı.');
+      return null;
+    };
+    arm(START_MS, 'Claude yanıtı ' + Math.round(START_MS / 1000) + ' saniyede başlamadı.');
+    const abort = AbortSignal.any([signal, stall.signal, total].filter(Boolean));
     try {
-      response = await this.fetcher(ENDPOINT, { method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error', headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }, body: JSON.stringify(body), signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
-    } catch (e) {
-      if (signal?.aborted) throw new DOMException('İptal edildi', 'AbortError');
-      if (timeout.aborted) throw Error('Claude yanıtı 90 saniyede gelmedi.');
-      throw Error('Claude API\'ye bağlanılamadı. İnternet bağlantınızı kontrol edin. (' + e.message + ')');
-    }
-    let json, streamError = null;
-    try {
-      if (response.ok && /text\/event-stream/i.test(response.headers.get('content-type') || '')) ({ message: json, error: streamError } = await readStream(response));
-      else {
-        const text = await response.text();
-        try { json = JSON.parse(text); } catch { json = null; }
-        if (!response.ok) { const e = Error(friendly(response.status, json?.error?.message || text.slice(0, 200))); e.status = response.status; e.detail = json?.error?.message || ''; throw e; }
-        if (!json) throw Error('Claude geçerli yanıt döndürmedi.');
+      let response;
+      try {
+        response = await this.fetcher(ENDPOINT, { method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error', headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }, body: JSON.stringify(body), signal: abort });
+      } catch (e) {
+        throw failed() || Error('Claude API\'ye bağlanılamadı. İnternet bağlantınızı kontrol edin. (' + e.message + ')');
       }
-    } catch (e) {
-      if (signal?.aborted) throw new DOMException('İptal edildi', 'AbortError');
-      if (timeout.aborted) throw Error('Claude yanıtı 90 saniyede tamamlanmadı.');
-      throw e;
-    }
-    // Kesilen veya reddedilen yanıt da ücretlendirilir; kullanım hata kontrolünden önce bildirilir.
-    if (json.usage && Object.keys(json.usage).length && this.onUsage) { try { this.onUsage(body.model, json.usage); } catch {} }
-    if (streamError) throw Error(/overloaded/.test(streamError.type) ? friendly(529, streamError.message) : 'Claude yanıtı yarıda kesildi: ' + streamError.message.slice(0, 200));
-    if (json.stop_reason === 'refusal') throw Error('Claude bu görseli çevirmeyi reddetti.');
-    if (json.stop_reason === 'max_tokens') throw Error('Claude çevirisi tamamlanmadan kesildi.');
-    return json;
+      const idle = () => arm(IDLE_MS, 'Claude yanıtı ' + Math.round(IDLE_MS / 1000) + ' saniyedir ilerlemiyor.');
+      idle();
+      let json, streamError = null;
+      try {
+        if (response.ok && /text\/event-stream/i.test(response.headers.get('content-type') || '')) ({ message: json, error: streamError } = await readStream(response, idle));
+        else {
+          const text = await response.text();
+          try { json = JSON.parse(text); } catch { json = null; }
+          if (!response.ok) { const e = Error(friendly(response.status, json?.error?.message || text.slice(0, 200))); e.status = response.status; e.detail = json?.error?.message || ''; throw e; }
+          if (!json) throw Error('Claude geçerli yanıt döndürmedi.');
+        }
+      } catch (e) {
+        throw failed() || e;
+      }
+      // Kesilen veya reddedilen yanıt da ücretlendirilir; kullanım hata kontrolünden önce bildirilir.
+      if (json.usage && Object.keys(json.usage).length && this.onUsage) { try { this.onUsage(body.model, json.usage); } catch {} }
+      if (streamError) throw Error(/overloaded/.test(streamError.type) ? friendly(529, streamError.message) : 'Claude yanıtı yarıda kesildi: ' + streamError.message.slice(0, 200));
+      if (json.stop_reason === 'refusal') throw Error('Claude bu görseli çevirmeyi reddetti.');
+      if (json.stop_reason === 'max_tokens') throw Error('Claude çevirisi tamamlanmadan kesildi.');
+      return json;
+    } finally { clearTimeout(timer); }
   }
   body(model, request, content) {
     const body = { model, max_tokens: 8000, stream: true, system: SYSTEM, messages: [{ role: 'user', content }] };
