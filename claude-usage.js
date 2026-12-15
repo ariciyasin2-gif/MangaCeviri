@@ -38,7 +38,9 @@ export function addUsage(total, model, usage, now = Date.now()) {
 export function usageSummary(total) {
   if (!total || !count(total.requests)) return 'Henüz ücretli Claude isteği yok.';
   const n = new Intl.NumberFormat('tr-TR');
-  const cost = total.cost < 0.01 ? total.cost.toLocaleString('tr-TR', { maximumSignificantDigits: 2 }) : total.cost.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  // Bozuk kayıtta (eski sürüm, elle düzenleme) tutar yoksa açılır pencere hata vermesin.
+  const value = Number.isFinite(total.cost) && total.cost > 0 ? total.cost : 0;
+  const cost = value < 0.01 ? value.toLocaleString('tr-TR', { maximumSignificantDigits: 2 }) : value.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const since = new Date(total.since).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long' });
-  return since + ' tarihinden beri ' + n.format(total.requests) + ' istek, ' + n.format(total.inputTokens) + ' giriş ve ' + n.format(total.outputTokens) + ' çıkış tokenı. Yaklaşık ' + cost + ' $' + (total.unpriced ? ' (' + n.format(total.unpriced) + ' istek fiyatsız modelde)' : '') + '.';
+  return since + ' tarihinden beri ' + n.format(count(total.requests)) + ' istek, ' + n.format(count(total.inputTokens)) + ' giriş ve ' + n.format(count(total.outputTokens)) + ' çıkış tokenı. Yaklaşık ' + cost + ' $' + (total.unpriced ? ' (' + n.format(total.unpriced) + ' istek fiyatsız modelde)' : '') + '.';
 }

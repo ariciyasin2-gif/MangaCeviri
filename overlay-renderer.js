@@ -704,7 +704,7 @@
           }
           t.textContent = text;
         } else t.textContent = before;
-        const l = [...this.layers.values()].find((x) => x.el === d.parentElement);
+        const current = this.layers.get(img), l = current?.el === d.parentElement ? current : undefined;
         if (l?.next) { const next = l.next; l.next = null; this.render(l.img, next); }
         else if (l) { l.lastW = -1; this.position(l); }
       };
