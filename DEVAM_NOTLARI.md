@@ -1,5 +1,6 @@
 # Yayımlanmamış değişiklikler
 
+- OCR ve yerel çeviri kuyruğunda her istek, bekleme dahil en fazla 4,5 dakika sürer. Kuyrukta çok bekleyen görsel "meşgul" döner ve birazdan yeniden denenir; uzun OCR sürerken arka plan canlı tutulur. Önceden kuyruk uzayınca Chrome arka planı 5 dakikada kapatıyor, bekleyen bütün görseller hata veriyordu.
 - Ollama ve Claude istekleri artık akışlı (stream) gelir ve servis çalışanı uzun çeviri sürerken her 20 saniyede bir canlı tutulur. Önceden yanıt 30 saniyeden uzun sürünce Chrome arka planı kapatabiliyor, çeviri yarıda kalıyordu. Claude akışı yarıda koparsa o ana kadarki kullanım yine sayaca yazılır ve hata açıkça gösterilir.
 - 24 MB görsel sınırı artık indirme sırasında uygulanır. Sunucu boyut bildirmese ya da yanlış bildirse de sınır aşıldığı anda indirme kesilir; çok büyük bir görsel önce tamamen belleğe indirilmez.
 - Genel sözlük artık kaydedilmeden önce denetlenir. 64'ten fazla terim, boş kaynak veya hedef, 80 karakterden uzun ya da tekrarlanan terim varsa sözlük kaydedilmez ve sorunlu ilk satır menüde gösterilir. Önceden bu satırlar sessizce atılıyordu. Seri sözlüğü de aynı açıklamayı gösterir.

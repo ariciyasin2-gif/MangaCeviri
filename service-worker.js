@@ -90,6 +90,8 @@ function readMangaFont(name) {
   return mangaFontAssets.get(name);
 }
 chrome.runtime.onMessage.addListener((m,s,reply)=>{if(m.target==='engine')return false;
+// Offscreen belgesi uzun OCR sürerken bu mesajı gönderir; mesajın gelmesi servis çalışanını uyanık tutar.
+if(m.type==='engineHeartbeat'){if(s.id===chrome.runtime.id&&s.url===chrome.runtime.getURL('offscreen.html'))reply({ok:true});return false;}
 const run=async()=>{
 if(m.type==='setGlobalEnabled'){
   if(s.id!==chrome.runtime.id||s.url?.split(/[?#]/)[0]!==chrome.runtime.getURL('popup/popup.html')||typeof m.enabled!=='boolean')throw Error('Geçersiz açma/kapatma isteği.');

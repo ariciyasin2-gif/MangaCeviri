@@ -4,6 +4,13 @@ const lanes={ocr:Promise.resolve(),tr:Promise.resolve()};let waiting=0,seq=0,sta
 const pending=new Map(),jobs=new Map();let tw,idle;
 // Çeviri 10 dakika kullanılmazsa OPUS modeli (~500 MB) bellekten çıkar; sonraki çeviride yeniden yüklenir.
 const IDLE_UNLOAD=600000;
+// Servis çalışanı bu isteği iletirken bekler; Chrome tek bir isteği 5 dakikadan uzun süren servis çalışanını kapatır.
+// Bu yüzden kuyrukta bekleme dahil her isteğin toplam süresi 4,5 dakikayı geçmez. Kuyrukta çok bekleyen iş
+// çalıştırılmaz, "meşgul" yanıtı döner ve içerik betiği onu birazdan yeniden dener.
+const REQUEST_BUDGET=270000,MIN_RUN=30000;
+// İş sürerken servis çalışanına her 20 saniyede bir mesaj gider; 30 saniyelik boşta kalma süresi sıfırlanır.
+let heartbeat=null;
+function beat(on){if(on&&!heartbeat)heartbeat=setInterval(()=>void chrome.runtime.sendMessage({type:'engineHeartbeat'}).catch(()=>{}),20000);if(!on&&heartbeat){clearInterval(heartbeat);heartbeat=null;}}
 function scheduleUnload(){clearTimeout(idle);idle=setTimeout(()=>{if(activeId||pending.size||!tw)return;tw.terminate();tw=null;state='Çeviri motoru boşta; bellek boşaltıldı';},IDLE_UNLOAD);}
 function spawn(){tw=new Worker('translation-worker.js',{type:'module'});const worker=tw;
 tw.onmessage=async({data:m})=>{
@@ -54,10 +61,13 @@ if(m.op==='state'){reply({ok:true,result:state});return false;}
 if(m.op==='cancel'){jobs.get(m.requestId)?.abort();reply({ok:true});return false;}
 if(!['ocr','warmupOcr','warmup','translate','describe','hybridReview'].includes(m.op)){reply({ok:false,error:'Bilinmeyen motor işlemi'});return false;}
 if(waiting>=8){reply({ok:false,busy:true,error:'Motor kuyruğu dolu; daha sonra yeniden deneyin'});return false;}
-const controller=new AbortController(),signal=controller.signal,id=m.requestId||crypto.randomUUID();jobs.set(id,controller);waiting++;const lane=m.op==='ocr'||m.op==='warmupOcr'?'ocr':'tr';
-lanes[lane]=lanes[lane].catch(()=>{}).then(async()=>{let abort,deadline,timedOut=false,job=0;try{if(signal.aborted)throw new DOMException('İptal edildi','AbortError');if(lane==='tr'){activeId=id;clearTimeout(idle);}
+const controller=new AbortController(),signal=controller.signal,id=m.requestId||crypto.randomUUID();jobs.set(id,controller);waiting++;beat(true);const arrived=performance.now();const lane=m.op==='ocr'||m.op==='warmupOcr'?'ocr':'tr';
+lanes[lane]=lanes[lane].catch(()=>{}).then(async()=>{let abort,deadline,timedOut=false,cut=false,job=0;try{if(signal.aborted)throw new DOMException('İptal edildi','AbortError');
+const limit=m.op==='ocr'?300000:m.op==='describe'?60000:180000,left=REQUEST_BUDGET-(performance.now()-arrived);
+if(left<MIN_RUN){reply({ok:false,busy:true,error:'Motor kuyruğu uzun sürdü; görsel birazdan yeniden denenecek'});return;}
+cut=left<limit;if(lane==='tr'){activeId=id;clearTimeout(idle);}
 abort=()=>{if(lane==='ocr'){if(timedOut)cancelPaddle();}else cancelTranslation(id,timedOut,job);state='İşlem iptal edildi';};signal.addEventListener('abort',abort,{once:true});
-deadline=setTimeout(()=>{timedOut=true;controller.abort();},m.op==='ocr'?300000:m.op==='describe'?60000:180000);
+deadline=setTimeout(()=>{timedOut=true;controller.abort();},Math.min(limit,left));
 let result;if(m.op==='ocr')result=await recognizePaddle(m.data,signal,s=>state=s);else if(m.op==='warmupOcr'){await interrupted(warmupPaddle(s=>state=s),signal);result=true;}
 else if(m.op==='hybridReview'){
   // Belleği boşaltmadan önce başka bir sayfada üretilmiş yerel sonucu dene.
@@ -85,7 +95,7 @@ else if(m.op==='hybridReview'){
 }
 else{if(!tw)spawn();result=await interrupted(new Promise((resolve,reject)=>{job=++seq;pending.set(job,{resolve,reject,requestId:id});tw.postMessage({id:job,op:m.op,request:m.request,options:m.options,expected:m.expected});}),signal);}
 if(signal.aborted)throw new DOMException('İptal edildi','AbortError');reply({ok:true,result});
-}catch(e){reply({ok:false,error:timedOut?'İşlem zaman aşımına uğradı; çalışan motor durduruldu.':(m.op==='ocr'?'OCR: ':'')+(e.message||String(e))});}
+}catch(e){reply({ok:false,busy:timedOut&&cut,error:timedOut?'İşlem zaman aşımına uğradı; çalışan motor durduruldu.':(m.op==='ocr'?'OCR: ':'')+(e.message||String(e))});}
 finally{
   clearTimeout(deadline);
   if(abort)signal.removeEventListener('abort',abort);
@@ -93,4 +103,5 @@ finally{
   jobs.delete(id);
   if(lane==='tr'){activeId=null;scheduleUnload();}
   waiting--;
+  if(!waiting)beat(false);
 }});return true;});
