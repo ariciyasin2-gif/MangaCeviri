@@ -1,5 +1,6 @@
 # Yayımlanmamış değişiklikler
 
+- 24 MB görsel sınırı artık indirme sırasında uygulanır. Sunucu boyut bildirmese ya da yanlış bildirse de sınır aşıldığı anda indirme kesilir; çok büyük bir görsel önce tamamen belleğe indirilmez.
 - Genel sözlük artık kaydedilmeden önce denetlenir. 64'ten fazla terim, boş kaynak veya hedef, 80 karakterden uzun ya da tekrarlanan terim varsa sözlük kaydedilmez ve sorunlu ilk satır menüde gösterilir. Önceden bu satırlar sessizce atılıyordu. Seri sözlüğü de aynı açıklamayı gösterir.
 - Claude ayarlarında **harcama sayacı** var. Eklentinin gönderdiği her ücretli Claude isteğinin giriş ve çıkış token sayısı toplanır ve Anthropic liste fiyatıyla yaklaşık dolar karşılığı gösterilir. Kesilen veya reddedilen yanıtlar da ücretlendirildiği için sayılır. **Sayacı sıfırla** ile yeni bir dönem başlatılabilir. Kesin tutar Claude Console faturasındadır.
 - Claude API anahtarı artık `chrome.storage.local`'da değil, eklentinin kendi kökenindeki ayrı bir IndexedDB deposunda (`claude-key-store.js`) tutulur. `chrome.storage.local` okuma sitelerindeki içerik betiklerine de açıktı ve değişiklik olayları anahtarı o sekmelere taşıyordu. Eski sürümden kalan anahtar güncellemeden sonra ve ilk okumada bir kez taşınır ve eski yerinden silinir. Sitelere yalnızca gizli olmayan "doğrulandı" zaman damgası görünür.
