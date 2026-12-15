@@ -30,3 +30,16 @@ test('Deyim yalnız tam replikte uygulanır; literal cümle ve kullanıcı sözl
  await c.translate(request('My ears hurt.'),opts);assert.equal(calls,1);
  await c.translate({...request("I'm all ears."),glossary:{ears:'kulaklar'}},opts);assert.ok(calls>1);
 });
+test('Ollama akışlı yanıtı birleştirilir; done gelmeden kopan akış kesik sayılır',async()=>{
+ const ndjson=lines=>{const bytes=new TextEncoder().encode(lines.map(l=>JSON.stringify(l)).join('\n')+'\n');return new Response(new ReadableStream({start(c){for(let i=0;i<bytes.length;i+=5)c.enqueue(bytes.slice(i,i+5));c.close();}}),{headers:{'content-type':'application/x-ndjson'}});};
+ const parts=['Nere','ye gid','iyor','sun?'].map(content=>({done:false,message:{role:'assistant',content}}));
+ const tags=()=>Response.json({models:[{name:'translategemma:4b',digest:'b'.repeat(64)}]});
+ let sent;const c=new OllamaClient(async(url,init)=>url.endsWith('/api/tags')?tags():(sent=JSON.parse(init.body),ndjson([...parts,{done:true,done_reason:'stop',message:{role:'assistant',content:''},eval_duration:2e6}])));
+ const r=await c.translate(request('Where are you going?'),opts);
+ assert.equal(sent.stream,true);assert.equal(r.translations[0],'Nereye gidiyorsun?');assert.equal(r.metrics.evalMs,2);
+ const engine=await c.describe(opts);
+ const cut=new OllamaClient(async url=>url.endsWith('/api/tags')?tags():ndjson(parts));
+ await assert.rejects(()=>cut.translateGemma(request('Where are you?'),opts,engine,0),/kesildi/);
+ const failed=new OllamaClient(async url=>url.endsWith('/api/tags')?tags():ndjson([{error:'model yüklenemedi'}]));
+ await assert.rejects(()=>failed.translateGemma(request('Where are you?'),opts,engine,0),/model yüklenemedi/);
+});

@@ -1,4 +1,5 @@
 import './translation-contract.js';
+import { readLines } from './stream-lines.js';
 const C = globalThis.MangaFlowTranslation;
 // İsteğe bağlı Claude API çevirisi. Anahtar yalnızca servis çalışanında okunur (claude-key-store.js); içerik betiğine ve durum bilgisine hiç girmez.
 const ENDPOINT = 'https://api.anthropic.com/v1/messages';
@@ -30,6 +31,26 @@ function parseJson(text) {
   if (a < 0 || b <= a) throw Error('Claude geçerli JSON döndürmedi.');
   return s.slice(a, b + 1);
 }
+// Akışlı (SSE) yanıtı, akışsız yanıtla aynı biçimde bir mesaja çevirir. Akış hata olayıyla biterse ya da
+// message_delta gelmeden koparsa `error` doldurulur; o ana kadarki kullanım yine de bildirilir.
+async function readStream(response) {
+  const message = { content: [], stop_reason: null, usage: {} };
+  let text = '', data = [], error = null;
+  const event = () => {
+    if (!data.length) return;
+    const raw = data.join('\n'); data = [];
+    let e; try { e = JSON.parse(raw); } catch { throw Error('Claude geçerli yanıt döndürmedi.'); }
+    if (e.type === 'message_start') Object.assign(message.usage, e.message?.usage);
+    else if (e.type === 'content_block_delta' && e.delta?.type === 'text_delta') text += String(e.delta.text || '');
+    else if (e.type === 'message_delta') { if (e.delta?.stop_reason) message.stop_reason = e.delta.stop_reason; Object.assign(message.usage, e.usage); }
+    else if (e.type === 'error') error = { type: e.error?.type || '', message: String(e.error?.message || 'akış hatası') };
+  };
+  await readLines(response, line => { if (line === '') event(); else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, '')); }, 4 * 1024 * 1024, 'Claude yanıtı güvenli boyut sınırını aştı.');
+  event();
+  if (text) message.content = [{ type: 'text', text }];
+  if (!error && !message.stop_reason) error = { type: '', message: 'yanıt tamamlanmadan bağlantı kesildi' };
+  return { message, error };
+}
 function friendly(status, message) {
   if (status === 401) return 'Claude API anahtarı geçersiz. Anahtarı console.anthropic.com adresinden kontrol edin.';
   if (status === 403) return 'Claude API bu anahtara izin vermedi (403). ' + message;
@@ -52,18 +73,29 @@ export class ClaudeClient {
       if (timeout.aborted) throw Error('Claude yanıtı 90 saniyede gelmedi.');
       throw Error('Claude API\'ye bağlanılamadı. İnternet bağlantınızı kontrol edin. (' + e.message + ')');
     }
-    const text = await response.text();
-    let json; try { json = JSON.parse(text); } catch { json = null; }
-    if (!response.ok) { const e = Error(friendly(response.status, json?.error?.message || text.slice(0, 200))); e.status = response.status; e.detail = json?.error?.message || ''; throw e; }
-    if (!json) throw Error('Claude geçerli yanıt döndürmedi.');
+    let json, streamError = null;
+    try {
+      if (response.ok && /text\/event-stream/i.test(response.headers.get('content-type') || '')) ({ message: json, error: streamError } = await readStream(response));
+      else {
+        const text = await response.text();
+        try { json = JSON.parse(text); } catch { json = null; }
+        if (!response.ok) { const e = Error(friendly(response.status, json?.error?.message || text.slice(0, 200))); e.status = response.status; e.detail = json?.error?.message || ''; throw e; }
+        if (!json) throw Error('Claude geçerli yanıt döndürmedi.');
+      }
+    } catch (e) {
+      if (signal?.aborted) throw new DOMException('İptal edildi', 'AbortError');
+      if (timeout.aborted) throw Error('Claude yanıtı 90 saniyede tamamlanmadı.');
+      throw e;
+    }
     // Kesilen veya reddedilen yanıt da ücretlendirilir; kullanım hata kontrolünden önce bildirilir.
-    if (json.usage && this.onUsage) { try { this.onUsage(body.model, json.usage); } catch {} }
+    if (json.usage && Object.keys(json.usage).length && this.onUsage) { try { this.onUsage(body.model, json.usage); } catch {} }
+    if (streamError) throw Error(/overloaded/.test(streamError.type) ? friendly(529, streamError.message) : 'Claude yanıtı yarıda kesildi: ' + streamError.message.slice(0, 200));
     if (json.stop_reason === 'refusal') throw Error('Claude bu görseli çevirmeyi reddetti.');
     if (json.stop_reason === 'max_tokens') throw Error('Claude çevirisi tamamlanmadan kesildi.');
     return json;
   }
   body(model, request, content) {
-    const body = { model, max_tokens: 8000, system: SYSTEM, messages: [{ role: 'user', content }] };
+    const body = { model, max_tokens: 8000, stream: true, system: SYSTEM, messages: [{ role: 'user', content }] };
     if (!this.noFormat.has(model)) body.output_config = { effort: 'low', format: { type: 'json_schema', schema: schema(request) } };
     return body;
   }
