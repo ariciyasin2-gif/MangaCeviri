@@ -33,6 +33,20 @@
     for (const [a, b] of entries.slice(0, 64)) if (a && b && a.length <= 80 && String(b).length <= 80 && !/[\r\n]/.test(a + b)) out[a] = String(b);
     return out;
   }
+  // glossary() geçersiz satırları sessizce atlar. Menü kaydetmeden önce ilk sorunlu satırı burada açıklar; sorun yoksa boş döner.
+  function glossaryProblem(raw) {
+    const lines = String(raw || "").split(/\r?\n/).map(line => line.trim()).filter(Boolean), seen = new Set();
+    if (lines.length > 64) return `En fazla 64 terim girilebilir; şu an ${lines.length} satır var.`;
+    for (const line of lines) {
+      const i = line.indexOf("="), a = (i < 0 ? line : line.slice(0, i)).trim(), b = (i < 0 ? line : line.slice(i + 1)).trim();
+      const shown = line.length > 40 ? line.slice(0, 40) + "…" : line;
+      if (!a || !b) return `“${shown}” satırında kaynak ya da hedef boş.`;
+      if (a.length > 80 || b.length > 80) return `“${shown}” satırı çok uzun. Kaynak ve hedef en fazla 80 karakter olabilir.`;
+      if (seen.has(a.toLowerCase())) return `“${a}” birden fazla kez yazılmış. Her terimi bir kez girin.`;
+      seen.add(a.toLowerCase());
+    }
+    return "";
+  }
   function options(raw = {}) {
     // Kaldırılan motorların (Qwen) eski kayıtlı ayarları OPUS-MT'ye döner.
     const removed = ["ollama","hybrid"].includes(raw.translationMode) && raw.ollamaModel && raw.ollamaModel !== GEMMA_MODEL;
@@ -391,7 +405,7 @@
     const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
     return "context:" + Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
   }
-  const api = { DEFAULT_SETTINGS, normalizeOverlayFont, sanitizeSettings, memoryOptions, dialogue, storageIdentity, hashIdentity, PROMPT_VERSION, GEMMA_MODEL, gemmaPrompt, OPUS, CHROME, wasmThreads, MODES, glossary, options, normalizeRequest, protectedGlossary, terms, termRegex, hasTerm, issue, settle, validate, cacheIdentity, prepareSource, splitSentences, trimRepeats, isCredit, continues, canJoinBalloons, joinSources, splitTranslation, continuationGroups };
+  const api = { DEFAULT_SETTINGS, normalizeOverlayFont, sanitizeSettings, memoryOptions, dialogue, storageIdentity, hashIdentity, PROMPT_VERSION, GEMMA_MODEL, gemmaPrompt, OPUS, CHROME, wasmThreads, MODES, glossary, glossaryProblem, options, normalizeRequest, protectedGlossary, terms, termRegex, hasTerm, issue, settle, validate, cacheIdentity, prepareSource, splitSentences, trimRepeats, isCredit, continues, canJoinBalloons, joinSources, splitTranslation, continuationGroups };
   root.MangaFlowTranslation = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(globalThis);

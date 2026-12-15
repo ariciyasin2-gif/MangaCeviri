@@ -188,14 +188,18 @@ async function showPairs() {
 async function saveSeries() {
   const key = currentSeries, value = $('seriesGlossary').value;
   const entries = globalThis.MangaFlowTranslation.glossary(value);
-  if (value.split(/\r?\n/).filter(s=>s.trim()).length !== new Set(Object.keys(entries).map(k=>k.toLowerCase())).size) {
-    $('seriesNote').textContent = 'En fazla 64 farklı terim girin. Kaynak ve hedef 1–80 karakter olmalı.';
-    return;
-  }
+  const problem = globalThis.MangaFlowTranslation.glossaryProblem(value);
+  if (problem) { $('seriesNote').textContent = problem + ' Seri sözlüğü kaydedilmedi.'; return; }
   const r = await send({type:'saveSeries',key,glossary:entries});
   if (key !== currentSeries) return;
   if (r.ok) { seriesEdited = $('seriesGlossary').value !== value; render(r.status); }
   $('seriesNote').textContent = r.ok ? (value.trim() ? 'Seri sözlüğü kaydedildi.' : 'Seri sözlüğü temizlendi.') : r.error;
+}
+// Genel sözlük de seri sözlüğü gibi kaydetmeden önce denetlenir; geçersiz satır artık sessizce atılmaz.
+async function saveGlossary() {
+  const value = $('glossary').value, problem = globalThis.MangaFlowTranslation.glossaryProblem(value);
+  if (problem) { $('glossaryNote').textContent = problem + ' Sözlük kaydedilmedi.'; return; }
+  if (await change({glossary:value})) $('glossaryNote').textContent = value.trim() ? 'Sözlük kaydedildi.' : 'Sözlük temizlendi.';
 }
 async function refresh() {
   if (globalEnabled !== true) {
@@ -451,7 +455,8 @@ async function init() {
   });
   $('seriesGlossary').addEventListener('input',()=>{seriesEdited=true;$('seriesNote').textContent='';});
   $('saveSeries').addEventListener('click',()=>void saveSeries());
-  $('saveTranslationContext').addEventListener('click',()=>void change({glossary:$('glossary').value}));
+  $('saveTranslationContext').addEventListener('click',()=>void saveGlossary());
+  $('glossary').addEventListener('input',()=>{$('glossaryNote').textContent='';});
   $('quickPreview').addEventListener('change',e=>void change({quickPreview:e.target.checked}));
   $('gemmaEnabled').addEventListener('change',e=>void toggleGemma(e.target.checked));
   $('toggleGemma').addEventListener('click',()=>void toggleGemma(!$('gemmaEnabled').checked));
