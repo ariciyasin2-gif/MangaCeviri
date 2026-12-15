@@ -432,7 +432,7 @@
     const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
     return "context:" + Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
   }
-  const api = { DEFAULT_SETTINGS, normalizeOverlayFont, sanitizeSettings, memoryOptions, dialogue, storageIdentity, hashIdentity, PROMPT_VERSION, GEMMA_MODEL, gemmaPrompt, OPUS, CHROME, wasmThreads, MODES, glossary, glossaryProblem, IMAGE_LIMIT, readLimited, imageMime, options, normalizeRequest, protectedGlossary, terms, termRegex, hasTerm, issue, settle, validate, cacheIdentity, prepareSource, splitSentences, trimRepeats, isCredit, continues, canJoinBalloons, joinSources, splitTranslation, continuationGroups };
+  const api = { DEFAULT_SETTINGS, normalizeOverlayFont, sanitizeSettings, memoryOptions, dialogue, storageIdentity, hashIdentity, PROMPT_VERSION, GEMMA_MODEL, gemmaPrompt, OPUS, CHROME, wasmThreads, MODES, glossary, glossaryProblem, IMAGE_LIMIT, readLimited, imageMime, options, normalizeRequest, protectedGlossary, terms, termRegex, englishLeft, hasTerm, issue, settle, validate, cacheIdentity, prepareSource, splitSentences, trimRepeats, isCredit, continues, canJoinBalloons, joinSources, splitTranslation, continuationGroups };
   root.MangaFlowTranslation = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(globalThis);

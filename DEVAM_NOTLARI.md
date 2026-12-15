@@ -1,5 +1,7 @@
 # Yayımlanmamış değişiklikler
 
+- Hibrit modda TranslateGemma'ya gönderilecek satırlar anlam hatalarına göre seçilir: olumsuzluğu kaybolan ("I don't know" → "biliyorum"), aynı kelimede takılan ("dur dur dur"), içinde İngilizce kelime kalan, soru işareti düşen ve deyim ya da öbek fiil içeren ("give up", "get away with") satırlar önce incelenir. Sayfa başına tek istek ve 6 satır sınırı değişmedi. Gemma'nın düzeltmesi olumsuzluğu kaldırıyor veya takılıyorsa OPUS satırı korunur. Seçim değiştiği için hibrit önbellek kimliği `select-v6` oldu; hibrit sayfalar bir kez yeniden çevrilir.
+
 - Claude süre sınırı artık yanıtın tamamına uygulanmıyor: yanıt 90 saniyede başlamalı, akış 60 saniyeden uzun susmamalı, toplam en fazla 4 dakika (servis çalışanının 5 dakikalık sınırının altında). Önceden 90 saniyeyi aşan uzun sayfalar, akış sürerken bile kesiliyordu.
 - Chrome yerleşik çevirisi offscreen belgesinde çalışırken iptal edilen görselin çevirisi de durur. Önceden kaydırıp geçilen ya da bölüm değişince bırakılan görseller arka planda çevrilmeye devam ediyor, sıradaki görselleri bekletiyordu.
 - Görsel içerik betiğinden de arka plandan da indirilse veri adresine aynı tür yazılır, aynı görsel aynı önbellek anahtarını alır. Bu yoldan önbelleğe alınmış bazı görseller bir kez yeniden işlenebilir.

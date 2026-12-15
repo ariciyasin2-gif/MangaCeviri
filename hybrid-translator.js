@@ -1,7 +1,7 @@
 (function(root) {
   'use strict';
   const C = root.MangaFlowTranslation;
-  const REVISION = 'select-v5';
+  const REVISION = 'select-v6';
   // Sayfa başına tek Gemma isteği. ollama-client.js içindeki HYBRID_LINES ve HYBRID_CHARS ile aynı kalmalı.
   const REVIEW_LINES = 6, REVIEW_CHARS = 1200;
   // Yalnızca tek anlamlı, tam ve olumlu geçmiş zaman kalıpları. İsim, zaman veya niteleyici eklenmişse modele bırak.
@@ -51,17 +51,40 @@
       version:[REVISION,C.OPUS.version,gemma.version].join('|'), gemma};
   }
 
+  // Anlam bozan OPUS hataları için ölçütler. Yalnızca hangi satırın Gemma'ya gideceğini seçer; çeviriyi kendisi değiştirmez.
+  const NEGATIVE_EN=/\b(?:not|no|never|nobody|nothing|nowhere|none|neither|nor|cannot)\b|n't\b/i;
+  // Türkçe olumsuzluk: değil/yok/hiç/asla/hayır, -me/-ma ile kurulan fiiller (gelmedim, yapmayacağım, gitmiyor, olmaz, yapma).
+  const NEGATIVE_TR=/(?:^|[^\p{L}])(?:değil|yok|hiç|hiçbir|asla|hayır|olmaz|sakın|kimse|ne de)(?=[^\p{L}]|$)|\p{L}{2,}m[ae](?:d|y|z|m|n|s|l|k|ğ|ş|[.!?,…]|$|\s)|\p{L}{2,}m[ıiuü]yor|\p{L}{2,}(?:[ae]m[ae]|[ae]m[ıiuü])|\p{L}{2,}m[ae]z/iu;
+  // "No" tek başına ünlem olabilir ("No, wait!"); onun dışındaki olumsuzluk anlamı tersine çevirir.
+  const negated=s=>NEGATIVE_EN.test(s.replace(/^\W*no\b[,!.]*/i,''));
+  const keepsNegation=t=>NEGATIVE_TR.test(t);
+  // OPUS'un kelime kelime çevirdiği deyim ve öbek fiiller.
+  const IDIOM=/\b(?:get away with|give up|gave up|giving up|look forward|come on|figure (?:it )?out|screw(?:ed)? up|pull(?:ed)? (?:it )?off|break(?:s)? down|make it|made it|no way|what the hell|about to|kidding|mess(?:ing)? with|count on|hang in there|cut it out|knock it off|back off|bring it on|let (?:it|me) go|got this|take care|my bad|for real|in charge|run out|ran out|show off|put up with|catch up|hold on|right away|at all|after all|by the way)\b/i;
+  // Aynı kelime art arda üç kez ya da aynı iki kelimelik öbek iki kez (kaynakta yokken): OPUS'un takılıp kaldığı çıktı.
+  const looped=(tr,s)=>{
+    const w=(tr.toLocaleLowerCase('tr').match(/\p{L}+/gu)||[]), src=s.toLowerCase();
+    for(let i=2;i<w.length;i++)if(w[i]===w[i-1]&&w[i]===w[i-2]&&!/(\b\w+\b)[\s,!.]+\1[\s,!.]+\1/i.test(src))return true;
+    const pairs=new Set();
+    for(let i=1;i<w.length;i++){const p=w[i-1]+' '+w[i];if(w[i-1]!==w[i]&&pairs.has(p)&&w.length>=6&&!/(\b\w+\s+\w+\b).*\1/i.test(src))return true;pairs.add(p);}
+    return false;
+  };
+
   // OPUS zor bir cümleyi zaten doğru çevirmiş olabilir. Uzunluk tek başına seçim nedeni değildir.
   function risk(b, tr, dict) {
     const s=b.text, words=s.match(/[a-z]+(?:'[a-z]+)?/gi)||[];
     if (s.length>400 || words.length<2) return 0;
     if (C.issue(tr,b,dict) || tr.toLowerCase()===s.toLowerCase()) return 5;
+    if (negated(s) && !keepsNegation(tr)) return 5;
+    if (looped(tr,s)) return 5;
+    if (C.englishLeft(tr,s,dict).length) return 4;
     if (words.length>=6 && (tr.length<s.length*.39 || tr.length>s.length*2.5)) return 4;
     if (/\b(?:it|that|this|them)\s+(?:to|with|for|from)\s+(?:him|her|them|us|me|you)\b/i.test(s)) {
       const recipient=s.match(/\bto\s+(him|her|them)\b/i);
       if(recipient && (recipient[1].toLowerCase()==='them'?/\bonlara\b/i:/\bona\b/i).test(tr))return 0;
       return 4;
     }
+    if (/\?\s*$/.test(s) && !/\?/.test(tr)) return 3;
+    if (IDIOM.test(s)) return 3;
     if (/\b(?:would|could|should|might|must)(?:n't)? have\b|\b(?:if only|as if|even though|unless|no matter|would rather|what if|had better|used to)\b/i.test(s)) return 3;
     if (words.length>=14 && /\b(if|but|because|though|when|while|until|before|after|despite)\b/i.test(s)) return 2;
     return 0;
@@ -75,6 +98,9 @@
     if(t===b.text.trim().toLowerCase() || t===old?.trim().toLowerCase()) return false;
     if(Array.isArray(context) && context.some(line=>String(line).trim().toLowerCase()===t))return false;
     if(C.splitSentences(candidate).length>C.splitSentences(b.text).length) return false;
+    // Kaynak olumsuzsa düzeltme de olumsuz kalmalı; Gemma'nın anlamı tersine çeviren çıktısı OPUS'un yerine geçmez.
+    if (negated(b.text) && !keepsNegation(candidate)) return false;
+    if (looped(candidate,b.text)) return false;
     // Sansür veya serbest özet yerine kaynakta olmayan zaman/olay eklerini reddet.
     if (/(?:^|\s)yarın(?:\s|$|[.,!?])/i.test(t) && !/\btomorrow\b/i.test(b.text)) return false;
     if (/(?:^|\s)dün(?:\s|$|[.,!?])/i.test(t) && !/\byesterday\b/i.test(b.text)) return false;
