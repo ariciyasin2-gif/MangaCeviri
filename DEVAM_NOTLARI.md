@@ -1,5 +1,6 @@
 # Yayımlanmamış değişiklikler
 
+- 24 MB görsel sınırı artık indirme sırasında uygulanır. Sunucu boyut bildirmese ya da yanlış bildirse de sınır aşıldığı anda indirme kesilir; çok büyük bir görsel önce tamamen belleğe indirilmez.
 - Claude ayarlarında **harcama sayacı** var. Eklentinin gönderdiği her ücretli Claude isteğinin giriş ve çıkış token sayısı toplanır ve Anthropic liste fiyatıyla yaklaşık dolar karşılığı gösterilir. Kesilen veya reddedilen yanıtlar da ücretlendirildiği için sayılır. **Sayacı sıfırla** ile yeni bir dönem başlatılabilir. Kesin tutar Claude Console faturasındadır.
 
 # Manga Çeviri 0.5.1

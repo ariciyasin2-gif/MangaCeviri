@@ -33,6 +33,27 @@
     for (const [a, b] of entries.slice(0, 64)) if (a && b && a.length <= 80 && String(b).length <= 80 && !/[\r\n]/.test(a + b)) out[a] = String(b);
     return out;
   }
+  // Yanıt gövdesini en fazla `limit` bayta kadar okur. Content-Length yoksa ya da yanlışsa sınır aşıldığı anda indirmeyi keser;
+  // böylece çok büyük bir görsel belleğe tamamen inmeden reddedilir.
+  const IMAGE_LIMIT = 24 * 1024 * 1024;
+  async function readLimited(response, limit = IMAGE_LIMIT) {
+    const tooLarge = () => Object.assign(Error(`Görsel ${Math.round(limit / 1048576)} MB sınırını aşıyor`), {tooLarge: true});
+    if (Number(response.headers.get("content-length")) > limit) { await response.body?.cancel().catch(() => {}); throw tooLarge(); }
+    if (!response.body) { const bytes = new Uint8Array(await response.arrayBuffer()); if (bytes.length > limit) throw tooLarge(); return bytes; }
+    const reader = response.body.getReader(), chunks = [];
+    let size = 0;
+    for (;;) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > limit) { await reader.cancel().catch(() => {}); throw tooLarge(); }
+      chunks.push(value);
+    }
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+    return bytes;
+  }
   function options(raw = {}) {
     // Kaldırılan motorların (Qwen) eski kayıtlı ayarları OPUS-MT'ye döner.
     const removed = ["ollama","hybrid"].includes(raw.translationMode) && raw.ollamaModel && raw.ollamaModel !== GEMMA_MODEL;
@@ -391,7 +412,7 @@
     const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
     return "context:" + Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
   }
-  const api = { DEFAULT_SETTINGS, normalizeOverlayFont, sanitizeSettings, memoryOptions, dialogue, storageIdentity, hashIdentity, PROMPT_VERSION, GEMMA_MODEL, gemmaPrompt, OPUS, CHROME, wasmThreads, MODES, glossary, options, normalizeRequest, protectedGlossary, terms, termRegex, hasTerm, issue, settle, validate, cacheIdentity, prepareSource, splitSentences, trimRepeats, isCredit, continues, canJoinBalloons, joinSources, splitTranslation, continuationGroups };
+  const api = { DEFAULT_SETTINGS, normalizeOverlayFont, sanitizeSettings, memoryOptions, dialogue, storageIdentity, hashIdentity, PROMPT_VERSION, GEMMA_MODEL, gemmaPrompt, OPUS, CHROME, wasmThreads, MODES, glossary, IMAGE_LIMIT, readLimited, options, normalizeRequest, protectedGlossary, terms, termRegex, hasTerm, issue, settle, validate, cacheIdentity, prepareSource, splitSentences, trimRepeats, isCredit, continues, canJoinBalloons, joinSources, splitTranslation, continuationGroups };
   root.MangaFlowTranslation = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(globalThis);

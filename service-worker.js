@@ -132,13 +132,10 @@ if (m.type === 'imageData') {
     download.throwIfAborted();
     const response = await fetch(url.href, {credentials: 'omit', signal: download});
     if (!response.ok) throw Error('Görsel HTTP ' + response.status);
-    const limit = 24 * 1024 * 1024;
-    if (Number(response.headers.get('content-length')) > limit) {
-      controller.abort();
-      throw Error('Görsel 24 MB sınırını aşıyor');
-    }
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.length > limit) throw Error('Görsel 24 MB sınırını aşıyor');
+    const bytes = await globalThis.MangaFlowTranslation.readLimited(response).catch(error => {
+      if (error.tooLarge) controller.abort();
+      throw error;
+    });
     let binary = '';
     for (let i = 0; i < bytes.length; i += 32768) {
       binary += String.fromCharCode(...bytes.subarray(i, i + 32768));
