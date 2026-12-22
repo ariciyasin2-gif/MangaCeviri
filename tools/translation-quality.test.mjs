@@ -151,3 +151,43 @@ test('İşaret ve tekrar korunur, ondalık ve aralık gösterimleri ayrılır',(
   assert.ok(!issue('Levels 5 -10','5 ile 10 arası seviyeler'));
   assert.ok(!issue('Levels 5-10','5 ile 10 arası seviyeler'));
 });
+
+test('Yalnızca addan oluşan balon aynen dönünce eksik sayılmaz; İngilizce kelime yine reddedilir', () => {
+  for (const name of ['Jinwoo...', 'Kaiser', 'Seojun', 'Baek Yoonho...']) assert.equal(settled(name, name), name, name);
+  for (const same of ['Goblin!', 'Senpai...', 'Golem?']) assert.equal(settled(same, same), same, same);
+  for (const word of ['Dodge!', 'Blasphemy!', 'Soldiers', 'Kneel', 'Oaks', 'Shimmering', 'lien', 'Begone, vermin!', 'Jinwoo, run!']) assert.equal(settled(word, word), null, word);
+  // Kural yalnızca aynen dönen metin içindir: yarım İngilizce ve sayı değişimi yine yakalanır.
+  assert.equal(settled('Jinwoo, wait!', 'Jinwoo, wait!'), null);
+  assert.equal(check('Jinwoo 3', 'Jinwoo 5')?.message, 'sayı kayboldu veya tekrarı korunmadı.');
+});
+
+test('Sözlük terimi başka kelimenin içinde sayılmaz, Türkçe ekler sayılır', () => {
+  const yes = [['Hana gittik.', 'Han'], ['Han’ı gördüm.', 'Han'], ['Avcılardan kaçtı.', 'Avcı'], ['Avcıydı.', 'Avcı'], ['Büyücülükten bıktım.', 'Büyücü'], ['Loncasındakiler', 'Lonca'],
+    ['Yükseliyor!', 'Yüksel'], ['Kralımızdı.', 'kral'], ['Seviye 5\'e çıktı.', 'Seviye 5'], ['Rolü aldı.', 'rol'], ['Kitabı ver.', 'kitap']];
+  const no = [['Şahane bir gün.', 'Han'], ['Bir hane var.', 'Han'], ['Hangi yol?', 'Han'], ['Hançeri al.', 'Han'], ['Başavcı geldi.', 'Avcı'], ['Seviye 50', 'Seviye 5'], ['Manastır orada.', 'mana']];
+  for (const [text, term] of yes) assert.equal(hasTerm(text, term), true, text);
+  for (const [text, term] of no) assert.equal(hasTerm(text, term), false, text);
+});
+
+test('Boş satırlar 64 terimlik sınırdan yemez; denetim ve okuma aynı satırları sayar', () => {
+  const raw = '  \n\t\n' + Array.from({length: 64}, (_, i) => 'term' + i + ' = terim' + i).join('\n \n');
+  assert.equal(C.glossaryProblem(raw), '');
+  assert.equal(Object.keys(C.glossary(raw)).length, 64);
+  assert.equal(C.glossary(raw).term63, 'terim63');
+});
+
+test('OPUS: modelin aynen döndürdüğü tek kelimelik replik sabit karşılığını alır, diğerleri modele gider', async () => {
+  const code = fs.readFileSync(new URL('../translator-providers.js', import.meta.url), 'utf8')
+    .replace("import './translation-contract.js';", '')
+    .replace(/import \{[^}]+\} from '\.\/vendor\/transformers\.min\.js';/, 'const pipeline = null, MarianTokenizer = null, env = {backends: {onnx: {wasm: {}}}};')
+    .replaceAll('import.meta.url', JSON.stringify('file:///mangaflow/'));
+  const {OpusTranslator} = await import('data:text/javascript,' + encodeURIComponent(code));
+  const opus = new OpusTranslator(), seen = [];
+  opus.model = Promise.resolve(async batch => { seen.push(...batch); return batch.map(s => ({translation_text: s === 'He is behind you!' ? 'Arkanda!' : s})); });
+  const balloons = ['Dodge! He is behind you!', 'YIKES...', 'Blasphemy!'].map((text, i) => ({id: String(i), text: prepareSource(text)}));
+  const r = await opus.translate({balloons, glossary: {}});
+  assert.deepEqual(r.translations, ['Kaçın! Arkanda!', 'Eyvah...', null]);
+  assert.deepEqual(seen.sort(), ['Blasphemy!', 'He is behind you!']);
+  // Kullanıcının sözlüğü sabit karşılıktan önce gelir.
+  assert.deepEqual((await opus.translate({balloons: [{id: 'a', text: 'Dodge!'}], glossary: {Dodge: 'Sıyrıl'}})).translations, ['Sıyrıl!']);
+});

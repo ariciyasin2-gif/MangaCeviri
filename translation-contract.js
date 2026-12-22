@@ -28,10 +28,14 @@
     return "Translate this English (en) manga text into natural Turkish (tr). Preserve names, meaning, tense, negation, and each number as many times as in the original. Add no events or details. Return only the translation:\n\n" + text;
   }
   function glossary(raw) {
-    const entries = typeof raw === "string" ? raw.split(/\r?\n/).filter(Boolean).map(line => { const i = line.indexOf("="); return i < 0 ? [line.trim(), line.trim()] : [line.slice(0, i).trim(), line.slice(i + 1).trim()]; }) : Object.entries(raw || {});
+    const entries = typeof raw === "string" ? raw.split(/\r?\n/).filter(line => line.trim()).map(line => { const i = line.indexOf("="); return i < 0 ? [line.trim(), line.trim()] : [line.slice(0, i).trim(), line.slice(i + 1).trim()]; }) : Object.entries(raw || {});
     const out = Object.create(null);
     for (const [a, b] of entries.slice(0, 64)) if (a && b && a.length <= 80 && String(b).length <= 80 && !/[\r\n]/.test(a + b)) out[a] = String(b);
     return out;
+  }
+  /** Adresin kökeni izin kalıbına çevrilebilir mi? "https://*" ve "https://*.com" geçerli URL sayılır ama kalıpta bütün siteler demektir. */
+  function literalHost(url) {
+    return /^(?:[a-z0-9._-]+|\[[0-9a-f:.]+\])$/i.test(url?.hostname || "");
   }
   // Yanıt gövdesini en fazla `limit` bayta kadar okur. Content-Length yoksa ya da yanlışsa sınır aşıldığı anda indirmeyi keser;
   // böylece çok büyük bir görsel belleğe tamamen inmeden reddedilir.
@@ -145,17 +149,26 @@
     // Preserve speaker labels and explicit names, not every word in uppercase OCR.
     const common = new Set("The This That What Where When Why Who How Hello Please Thank Thanks Take Stay Come Go Yes No Don't Wait Look Let's I'm I'll You're It's But And Are Do We You He She They My Your Our His Her Master Father Mother Hunter System Level".split(" "));
     for (const b of request.balloons) for (const match of b.text.matchAll(/\b[A-Z][a-z]{2,}(?:[- ][A-Z][a-z]{2,})?\b/g)) {
-      const name = match[0], prefix = b.text.slice(0, match.index).trim(), suffix = b.text.slice(match.index + name.length);
+      let name = match[0], start = match.index;
+      // Cümle başındaki fiil adın parçası değildir: "Give Jinwoo the potion" içinde ad yalnızca "Jinwoo"dur.
+      const verb = name.match(/^([A-Z][a-z]+) (?=[A-Z])/);
+      if (verb && !BEFORE_NOUN.test(verb[0]) && SENTENCE_START.test(b.text.slice(0, start)) && (ENGLISH.has(verb[1].toLowerCase()) || CALL_VERBS.has(verb[1].toLowerCase()))) { start += verb[0].length; name = name.slice(verb[0].length); }
+      const prefix = b.text.slice(0, start).trim(), suffix = b.text.slice(start + name.length);
       if (name.includes(' ') && BEFORE_NOUN.test(name.slice(0,name.indexOf(' ')+1))) continue;
       const call = !prefix && /^[!?]+$/.test(suffix.trim()) && /^[A-Z][a-z]{3,}$/.test(name)
         && !knownWord(name.toLowerCase()) && !ENGLISH_ENDING.test(name.toLowerCase());
       const likelyName = call || name.includes(' ') || /^\s*[:,]/.test(suffix) || (prefix && !/[.!?]$/.test(prefix));
       // Cümle başındaki söz ve ünlem ("Okay,", "Seriously,", "Huh,") ad değildir; korunursa çevrilmeden kalır ("Okay, gidelim!").
-      const lower = name.toLowerCase(), discourse = SENTENCE_START.test(prefix) && (ENGLISH.has(lower) || NOT_NAMES.has(lower) || SOUND.test(lower));
+      const lower = name.toLowerCase(), discourse = SENTENCE_START.test(prefix) && (ENGLISH.has(lower) || NOT_NAMES.has(lower) || SOUND.test(lower)
+        // "Soldiers, attack!": seslenilen sıradan kelime çevrilir; hem ad hem kelime olabilenler ("Rose,") korunur.
+        || (!name.includes(' ') && !NAME_WORDS.has(lower) && knownWord(lower) && !!englishWords));
       if (likelyName && !discourse && !isTranslatedName(name, prefix, suffix) && !suffix.startsWith("'") && !name.split(/[- ]/).every(w => common.has(w)) && !Object.keys(out).some(k => k.toLowerCase() === name.toLowerCase())) out[name] = name;
     }
     return out;
   }
+  const CALL_VERBS = new Set("call save protect find follow ask bring meet show send trust forgive catch grab watch beat free release attack join thank warn carry escort guard dear poor".split(" "));
+  const NAME_WORDS = new Set(("rose grace lily daisy jasmine iris violet ivy hope faith joy amber ruby pearl crystal dawn summer autumn angel jack mark frank grant dean duke art bill bob will ray rob nick pat sue gene drew chase hunter " +
+    "victor earl miles max rich sky robin jay martin bishop ash raven phoenix viper leo olive penny ginger candy holly heather hazel melody harmony destiny justice king prince star luna nova storm wolf fox baron kay lee kim ali sun moon jade opal").split(" "));
   // Türkçe çıktıda kalmaması gereken yaygın İngilizce kelimeler. Türkçede de kelime veya ünlem olanlar
   // (on, can, son, her, his, not, it, be, bin, ok, of, as, at, an, in, is, has, hey) ve ad olabilenler (Will, May, Go, So, Do) bilerek yok.
   const ENGLISH = new Set(("the you your yours yourself they them their we our she him hers its my me myself this these those that what where when why who which whose how there here " +
@@ -166,6 +179,8 @@
     "don't doesn't didn't isn't aren't wasn't weren't can't won't wouldn't couldn't shouldn't haven't hasn't i'm i'll i've i'd you're you'll you've you'd it's that's what's there's here's he's she's we're we'll we've they're they'll they've who's where's ain't").split(" "));
   // Türkçede de aynen yazılan ünlemler ve ünlüsüz ses taklitleri: "Hey!", "Ah...", "Hmm", "Haha", "Tch", "Zzz".
   const SOUND = /^(?:a+h+|o+h+|e+h+|h+e+y+|a*(?:h+a+)+h*|e*(?:h+e+)+h*|h+m+|m+|[bcdfghjklmnpqrstvwxz]+)$/;
+  // Türkçede de aynı yazılan kelimeler: motor bunları aynen döndürürse çeviri doğrudur ("Goblin!", "Senpai...").
+  const SAME_WORDS = new Set("goblin golem kobold kraken elf titan minotaur basilisk leviathan ninja samurai katana senpai sensei yokai manhwa manga ramen kimchi soju tteokbokki sushi pizza robot radar harem mana".split(" "));
   const WORD = /[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu, SENTENCE_START = /(?:^|[.!?…:;"(\-–—])["'(\s]*$/u;
   const lowerWord = w => w.toLocaleLowerCase("en").replace(/’/g, "'");
   /** Çıktıda kalan İngilizce kelimeler. Sözlük/ad terimindeki, kaynakta tırnak içindeki veya cümle ortasında büyük harfle yazılmış (özel ad: "Down sendromu") kelimeler sayılmaz. */
@@ -180,9 +195,25 @@
   // Sözlük terimi Türkçe ek alabilir: "gölge ordusu" → "gölge ordusunu", "gölge ordumuz", "gölge orduları"; "Avcı" → "Avcı'ya".
   // Ünlüyle başlayan ekten önce son ünsüz yumuşar ("kitap" → "kitabı", "Kılıç" → "Kılıcı", "renk" → "rengi") veya dar ünlü düşer ("şehir" → "şehri").
   const SOFT = { p: "b", ç: "c", t: "d", k: "ğ", g: "ğ" }, HARD = { b: "p", c: "ç", d: "t", ğ: "k" };
+  // Terimden sonra gelebilecek ekler (çoğul, iyelik, hâl, ek-fiil, yapım ve fiil çekimi); art arda gelebilir.
+  const SUFFIXES = new RegExp("^(?:'\\p{L}+|(?:l[ae]r|[ysnş]?[ıiuü]|[yn]?[ae]|(?:y?l|c|ç|y?s|m)[ae]|n?[dt][ae]n?|n?[ıiuü]n|[ıiuü]?[mn](?:[ıiuü]z)?|l[ıiuü][kğ]?|s[ıiuü][zn]|[cç][ıiuü][kğ]?|y?[dt][ıiuü][rkmn]?|y?m[ıiuü]ş|ki|yken|y[ıiuü][mz]|[ıiuü]?yor|m[ae][kz]|y?[ae]c[ae][kğ]|[ae]r|[ıiuü][rplkğ]|y?[ae]n)+)?(?![\\p{L}\\p{N}])", "u");
+  /** Terim sözcük başında ve ardından yalnızca Türkçe ek gelerek geçiyor mu? "Han", "şahane" ya da "hangi" içinde sayılmaz. */
+  function atWord(t, g) {
+    for (let i = t.indexOf(g); g && i >= 0; i = t.indexOf(g, i + 1)) {
+      if (/^[\p{L}\p{N}]/u.test(g) && /[\p{L}\p{N}]$/u.test(t.slice(Math.max(0, i - 1), i))) continue;
+      const rest = t.slice(i + g.length);
+      if (!/[\p{L}\p{N}]$/u.test(g)) return true;
+      if (!SUFFIXES.test(rest)) continue;
+      // Çok kısa terimde ek ünlü uyumuna da uymalı: "Han" → "hana" evet, "hane" hayır ("rol" → "rolü" gibi l ile bitenler hariç).
+      const own = g.match(/[aeıioöuü](?=[^aeıioöuü]*$)/)?.[0], next = rest.match(/^\p{L}*?([aeıioöuü])/u)?.[1], back = v => "aıou".includes(v);
+      if (g.length <= 3 && !g.endsWith("l") && own && next && back(own) !== back(next)) continue;
+      return true;
+    }
+    return false;
+  }
   function hasTerm(text, term) {
     const t = String(text || "").toLocaleLowerCase("tr").replace(/’/g, "'"), g = String(term || "").toLocaleLowerCase("tr").replace(/’/g, "'").trim();
-    if (t.includes(g)) return true;
+    if (!g || atWord(t, g)) return true;
     const cut = g.lastIndexOf(" ") + 1, head = g.slice(0, cut), last = g.slice(cut), forms = [];
     // Tek heceli tek kelime yumuşamaz ("at" → "atı", "adı" değil); "nk" ("renk" → "rengi") ve çok kelimeli terim ("Kara Taç" → "Kara Tacı") yumuşar.
     const multi = head || (last.match(/[aeıioöuü]/g) || []).length > 1;
@@ -193,6 +224,12 @@
     const root = head && (last.match(/^(.+?[aeıioöuü])s[ıiuü]$/u) || last.match(/^(.+[^aeıioöuü])[ıiuü]$/u))?.[1];
     if (root?.length >= 3) { forms.push([root, false]); const hard = /ng$/.test(root) ? root.slice(0, -1) + "k" : HARD[root.at(-1)] && root.slice(0, -1) + HARD[root.at(-1)]; if (hard) forms.push([hard, false]); }
     return forms.some(([w, vowel]) => new RegExp("(?<![\\p{L}\\p{N}])" + (head + w).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + (vowel ? "[aeıioöuü]" : ""), "u").test(t));
+  }
+  /** Balonun tamamı bir ya da iki addan mı oluşuyor ("Jinwoo...", "Kaiser")? Ad, sözlükte olmayan ve İngilizce ekle bitmeyen kelimedir.
+   *  Yalnızca motor metni aynen döndürdüğünde sorulur: ad çevrilmez, bu yüzden balon eksik sayılmaz. */
+  function loneName(text) {
+    const words = text.match(/[\p{L}\p{N}]+/gu) || [];
+    return words.length <= 2 && words.every(w => /^\p{Lu}\p{Ll}{2,}$/u.test(w) && !knownWord(w.toLowerCase()) && !ENGLISH_ENDING.test(w.toLowerCase()));
   }
   /** Tek balonun çevirisini denetler: null = sorunsuz; hard = gösterilemez (boş, aşırı uzun, çevrilmemiş); diğerleri gösterilir ama işaretlenir. */
   function issue(raw, input, dictionary) {
@@ -206,7 +243,7 @@
       || /^(?:HP|MP|XP|EXP|SP|ATK|DEF|STR|INT|AGI|VIT|LVL?)\b[\s:=+\d/.,%-]*$/i.test(literal));
     // Yalnızca ortak ünlem ve korunan ad/terimden oluşan replik ("Hey, Jinwoo!", "Hmm...") aynen kalabilir.
     const kept = new Set(Object.values(dictionary || {}).flatMap(v => (String(v).match(/[\p{L}\p{N}]+/gu) || []).map(w => w.toLocaleLowerCase("en"))));
-    if (!allowedLiteral && /[A-Za-z]/.test(input.text) && sourceWords.length && sourceWords.length === outputWords.length && sourceWords.every((w,i)=>w===outputWords[i]) && !sourceWords.every(w=>SOUND.test(w)||kept.has(w))) return { hard: true, message: sourceWords.length<=4 ? "Kısa İngilizce replik çevrilmeden döndü." : "İngilizce metin çevrilmeden döndü." };
+    if (!allowedLiteral && /[A-Za-z]/.test(input.text) && sourceWords.length && sourceWords.length === outputWords.length && sourceWords.every((w,i)=>w===outputWords[i]) && !sourceWords.every(w=>SOUND.test(w)||SAME_WORDS.has(w)||kept.has(w)) && !loneName(input.text)) return { hard: true, message: sourceWords.length<=4 ? "Kısa İngilizce replik çevrilmeden döndü." : "İngilizce metin çevrilmeden döndü." };
     // Yarım çeviri: kısa replikte kaynaktan kopyalanmış tek İngilizce kelime ("Seriously mi?", "Tamam, let's go!") ya da
     // çıktının yarısı İngilizce kelime. Türkçeyle aynı yazılan kelimeler (ne, on, son, can, her, fire) listede yok.
     if (!allowedLiteral) {
@@ -288,6 +325,13 @@
     const rest = t.replace(SITE, " ").match(/\p{L}{2,}/gu) || [];
     return rest.length <= 3;
   }
+  /** Bir görseldeki balonlar için imza işaretleri. En az iki görev satırı ("PR …", "QC") bulunan imza sayfasında, görevin altında
+   *  tek başına yazılan takma adlar ("Oaks", "Rue") da imzadır; sözlükteki bir kelime ("Run", "Kneel") yine konuşma sayılır. */
+  function creditFlags(texts) {
+    const clean = texts.map(t => String(t || "").replace(/[|¦]/g, " ").replace(/\s+/g, " ").trim()), flags = clean.map(isCredit);
+    if (clean.filter(t => CREDIT_ROLE.test(t)).length < 2 || flags.filter(Boolean).length < 3) return flags;
+    return clean.map((t, i) => flags[i] || (/^\p{Lu}[\p{L}\p{N}_-]{2,19}$/u.test(t) && !listedWord(t.toLowerCase())));
+  }
   // Manga/webtoon metninde sık geçen, küçük harfe çevrilmemesi gereken kısaltmalar (gerçek kelimelerle çakışanlar bilerek yok: IT, US, ER).
   const ACRONYMS = ["VP", "CEO", "CFO", "COO", "CTO", "HR", "PR", "TV", "ID", "ICU", "FBI", "CIA", "NYPD", "USA", "UK", "EU", "UN", "VIP", "DNA", "NPC", "HP", "MP", "EXP", "PVP", "RPG", "CCTV", "SNS", "MVP", "DM", "CPR", "GPS", "IQ", "ASAP", "MC", "PD", "PE", "DJ", "ATM", "SUV"];
   // "I" bu kelimelere OCR'da sıkça yapışır: "ALLI", "ANDI", "BUTI". Birleşik halleri İngilizce kelime değildir.
@@ -295,15 +339,22 @@
   // Tümü büyük harfli balonda ad, küçük harfe indirilince model onu da küçük yazar ("jinwoo") veya kelime sanır.
   // Sözlükte (english-words.js) olmayan, kökü de olmayan ve ünlem olmayan kelime ad sayılır. Liste yüklenmemişse hiçbir şey değişmez.
   let englishWords;
+  // Modelin sözlüğünde bütün olarak bulunmayan ama mangada sık geçen kelimeler. Eksik oldukları için ad sanılıyor ve
+  // çevrilmeden kalıyorlardı ("YOU BRAT!" → "Sen Brat!"). Türkçede de aynen yazılanlar SAME_WORDS içindedir.
+  const MANGA_WORDS = "achoo aggro agony ahem ahoy alas alchemy anyhow appease archery archmage armory assassinate astonish atone aura axe backstab bandaid bandit banshee barge basilisk bathe beastman begone behead behemoth belittle berate berserk bewitch bicker blacksmith blasphemy blimey blindfold bloodline bloodlust bloodthirsty blunder boohoo brat bravo broadsword buff bullseye butler butt cannibal carnage cauldron centaur cheapskate checkmate cheeky chieftain chimera chopsticks chore chubby classmate cleave clench cocky comatose concubine condolence congrats conqueror cooldown crappy craven crit crossbow crybaby cuddle curry cutie cutlass cyclops dainty dart daydream daze deadbeat debuff decapitate decoy delinquent delusional demonic derange descendant dimwit dismember disown dodge doppelganger dork downfall draconic drat drool drunkard duchess duh duke dumbass dusk earl eavesdrop eerie egad elemental elf elixir elven elves empress enchant encore enrage ensnare entangle entourage eureka extort eyeball eyelash fang fart feign fiance fiancee fidget fiend fireball flail flinch fluke foresight freaky freeloader frenzy fret gadzooks gallop gargoyle gauntlet gawk ghoul giggle gimmick gloat gloomy glutton gluttony gnoll gobble goblin golem goodnight goofy goon gotcha grapple greatsword gremlin griffin griffon grimoire groan grouch grouchy grovel grudge grumble grumpy grunt gulp gutsy halberd hallelujah hangover harem harpy haughty hazy headbutt heartbreak heathen heiress hellfire hellhound henchman henchmen heretic hermit heroine hex hiccup hideout hiya hoarse hobgoblin hogwash holla homunculus hoodie hooligan hooray horrid horrify howl hurrah hurray huzzah idiotic imbecile immobile impale impend impersonate imposter impostor impudent incubus inferno infuriate inhuman inhumane innkeeper inquisitor insolence insolent irk irksome jab jeepers joust kaboom katana kiddo kimchi knave knockout kobold kraken kudos lackey lair lass leaderboard leech leviathan levitate lizardman lizardmen loathe longbow longsword lunchbox mace mage magus maim malice manhwa manor manslaughter manticore marquess marquis mastermind matriarch meager meddle meh melee mercenary midget midterm minion minotaur misfit mithril moan mutt nag nay necromancer necromancy nemesis nerdy nerf nevermind newbie nibble nincompoop nitwit nobleman nonchalant noob nosy nudge nuisance nuke nutcase nymph oaf obliterate obsess ogre okey onion oof oopsie oopsy orb orc ordeal outcast outlaw outnumber overdo overkill overpower pajamas paladin pant paralyze parry passerby peck pedestal peep perv petrify phew phoenix pickpocket pillage pimple pinnacle popsicle pounce pout powerhouse priestess prithee prodigy prowess prowl puke pummel puny putrid quack quiver rabble rabid ramen rampage ransack rapier rascal rawr rebirth recoil regress regressor regroup reincarnate relic reminisce rend renegade respawn retort revenant revere riffraff roach rowdy ruffian runaway rune ruse sadistic saintess sassy scabbard scapegoat scepter scissors scoff scoundrel scowl scram screech scythe senpai sensei shabby shack shapeshifter shenanigans shifty shiver shockwave shoo shriek shrivel shroud shucks shudder sidekick sigil simpleton siren skewer skillset sleazy sleepover sleepy sleepyhead slick slime slither slob slouch smartass smirk smite smitten smug sneaky sneer snicker snitch snob snobby snoop snore snort snot snotty snuggle sob soju somersault sorceress spank spar spearman specter spectre speedrun spellbook spooky squabble squat squeal squire squirm stammer starve stench stifle stinky stoic stomachache stomp stun stupefy subdue subjugate succubus suffocate sulk sulky sunder swindle swordmaster swordsman swordsmanship swordsmen swordsmith takeout talisman tangerine tantrum tarnish teapot templar tentacle terrify thrash throb throwaway thunderbolt tickle tiptoe titan toad tomboy toothache touche trample trance transcendent transmigrate transmigrator treachery trickery trickster troublemaker truant trudge tteokbokki twerp twit uncanny uncouth undead underdog unequip unhand unseal unsheathe upperclassman uproar usurp vagrant valiant valor vandal vanguard vassal vermin vex vigilante vigor viper vixen voila vortex vulture wail warden warhammer warlock warlord washroom watchdog watermelon weary weasel weirdo wench werewolf whee whelp whew whimper whine whiny whirlwind whoops wimp wimpy wince wisp witchcraft witty womanizer woozy wraith wretch wristwatch wuss wyvern yahoo yawn yearn yeehaw yelp yikes yippee yokai yoohoo youngster yuck yummy zealot zounds";
   const NOT_NAMES = new Set(("dont cant wont isnt arent wasnt werent didnt doesnt hasnt havent hadnt couldnt shouldnt wouldnt mustnt aint " +
     "im ive youre youve youll youd hes shes theyre theyve theyll weve thats whats wheres whos lets " +
     "ugh tsk hmph hmm hm huh geez jeez nope yep yup lemme gimme gotta gonna wanna kinda sorta dunno ya yah nah heh hehe haha ahaha ahh ohh uhh umm eh ehh aw aww ow oww whoa wow tch kuh ack argh gah bah pfft psst shh sheesh yikes oops welp").split(" "));
+  /** Kelime (eki ayrılmadan) sözlükte mi? Sözlük yüklenmemişse her kelime sözlükte sayılır. */
+  function listedWord(w) {
+    englishWords ??= typeof globalThis.MangaFlowEnglishWords === "string" ? new Set((globalThis.MangaFlowEnglishWords + " " + MANGA_WORDS).split(" ")) : null;
+    return !englishWords || NOT_NAMES.has(w) || englishWords.has(w);
+  }
   function knownWord(w) {
-    englishWords ??= typeof globalThis.MangaFlowEnglishWords === "string" ? new Set(globalThis.MangaFlowEnglishWords.split(" ")) : null;
-    if (!englishWords || NOT_NAMES.has(w) || englishWords.has(w)) return true;
+    if (listedWord(w)) return true;
     // Uzatılmış ünlemler ("aaargh", "noooo") ve harfsiz ses taklitleri ad değildir.
     if (/(\p{L})\1\1/u.test(w) || !/[aeiouy]/.test(w)) return true;
-    const stems = [w.replace(/'s$/, ""), w.replace(/(?:es|s|ed|d|ing|er|ers|est|ly|ness|ful|less)$/, ""), w.replace(/(?:ies|ied|ier|iest)$/, "y"), w.replace(/(\p{L})\1(?:ed|ing|er|est)$/u, "$1")];
+    const stems = [w.replace(/'s$/, ""), w.replace(/(?:es|s|ed|d|ing|er|ers|est|ly|ness|ful|less)$/, ""), w.replace(/(?:ies|ied|ier|iest)$/, "y"), w.replace(/ves$/, "f"), w.replace(/(\p{L})\1(?:ed|ing|er|est)$/u, "$1")];
     return stems.some(x => x !== w && x.length >= 2 && (englishWords.has(x) || englishWords.has(x + "e")));
   }
   // Ad, tanımlık veya iyelikten sonra gelmez ("the necromancer" kelimedir) ve İngilizce yapım ekiyle bitmez ("shimmering", "readable").
@@ -448,7 +499,7 @@
     const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
     return "context:" + Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
   }
-  const api = { DEFAULT_SETTINGS, normalizeOverlayFont, sanitizeSettings, memoryOptions, dialogue, storageIdentity, hashIdentity, PROMPT_VERSION, GEMMA_MODEL, gemmaPrompt, OPUS, CHROME, wasmThreads, MODES, glossary, glossaryProblem, IMAGE_LIMIT, readLimited, imageMime, options, normalizeRequest, protectedGlossary, terms, termRegex, englishLeft, hasTerm, issue, settle, validate, cacheIdentity, prepareSource, splitSentences, trimRepeats, isCredit, continues, canJoinBalloons, joinSources, splitTranslation, continuationGroups };
+  const api = { DEFAULT_SETTINGS, normalizeOverlayFont, sanitizeSettings, memoryOptions, dialogue, storageIdentity, hashIdentity, PROMPT_VERSION, GEMMA_MODEL, gemmaPrompt, OPUS, CHROME, wasmThreads, MODES, glossary, glossaryProblem, IMAGE_LIMIT, literalHost, readLimited, imageMime, options, normalizeRequest, protectedGlossary, terms, termRegex, englishLeft, hasTerm, issue, settle, validate, cacheIdentity, prepareSource, splitSentences, trimRepeats, isCredit, creditFlags, continues, canJoinBalloons, joinSources, splitTranslation, continuationGroups };
   root.MangaFlowTranslation = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(globalThis);

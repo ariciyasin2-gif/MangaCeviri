@@ -14,3 +14,12 @@ test('Konuşma balonları imza sayılmaz', () => {
     'Read it on the official site, Asurascans.com is not ours, we have to go now', 'TRANSLATE THIS FOR ME', 'Editor Kim is here'])
     assert.equal(isCredit(t), false, t);
 });
+
+test('İmza sayfasında görevlerin altındaki takma adlar da imzadır; konuşma ve tek başına ad değildir', async () => {
+  await import('../english-words.js');
+  const {creditFlags} = globalThis.MangaFlowTranslation;
+  assert.deepEqual(creditFlags(['PR ALDERIN', 'OAKS', 'BRENNOR', 'RD', 'example.gg/discord', 'QC', 'KNEEL', 'RUN', 'Where are you going?']),
+    [true, true, true, true, true, true, false, false, false]);
+  assert.deepEqual(creditFlags(['PR ALDERIN', 'OAKS', 'JINWOO']), [true, false, false], 'tek görev satırı yetmez');
+  assert.deepEqual(creditFlags(['JINWOO', 'Hello there.']), [false, false]);
+});

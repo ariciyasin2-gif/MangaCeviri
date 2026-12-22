@@ -20,6 +20,19 @@ function reportLoading(progress, model) { progress?.({ status: 'initiate', file:
 // Cümleler birlikte çevrilir (10 cümle: tek tek ~6,7 sn, 5'li gruplarla ~3,5 sn). Grup büyüdükçe iptal gecikir; 6 yeterli.
 const BATCH = 6, MEMO_LIMIT = 3000;
 
+// OPUS'un aynen geri verdiği ya da yanlış çevirdiği ("Yikes!" → "Yaşasın!") tek kelimelik replikler. Yalnızca anlamı bağlama göre
+// değişmeyen kelimeler var; cümle tek bu kelimeden oluşuyorsa modele sorulmaz.
+const SHOUTS = new Map(Object.entries({
+  begone: 'Defol', dodge: 'Kaçın', parry: 'Savuştur', imbecile: 'Ahmak', nincompoop: 'Ahmak', nitwit: 'Ahmak', simpleton: 'Ahmak',
+  vermin: 'Haşere', heathen: 'Kâfir', cheapskate: 'Cimri', freeloader: 'Beleşçi', imposter: 'Sahtekâr', lackey: 'Uşak', scapegoat: 'Günah keçisi',
+  mage: 'Büyücü', archmage: 'Başbüyücü', necromancer: 'Ölü çağıran', warlord: 'Savaş ağası', duke: 'Dük', pickpocket: 'Yankesici',
+  yikes: 'Eyvah', yuck: 'İğrenç', eureka: 'Buldum', hooray: 'Yaşasın', yippee: 'Yaşasın', achoo: 'Hapşu', ahem: 'Öhöm', phew: 'Oh be', ouch: 'Ah', kudos: 'Tebrikler'
+}));
+function shout(source) {
+  const m = source.match(/^([A-Za-z]+)([.!?…]*)$/), known = SHOUTS.get(m?.[1].toLowerCase());
+  return known && known + m[2];
+}
+
 export class OpusTranslator {
   constructor(progress) { this.progress = progress; this.model = null; this.memo = new Map(); }
   async describe() { return C.OPUS; }
@@ -87,7 +100,7 @@ export class OpusTranslator {
   /** Benzer uzunluktaki parçaları birlikte çevirir; sık tekrarlanan replikler ("Huh?") bellekteki sonuçtan gelir. */
   async translateAll(model, sources, signal) {
     const done = new Map(), pending = [];
-    for (const s of sources) { if (this.memo.has(s)) done.set(s, this.memo.get(s)); else pending.push(s); }
+    for (const s of sources) { const fixed = shout(s); if (fixed) done.set(s, fixed); else if (this.memo.has(s)) done.set(s, this.memo.get(s)); else pending.push(s); }
     pending.sort((a, b) => a.length - b.length);
     for (let i = 0; i < pending.length; i += BATCH) {
       // Olay döngüsüne kısa dönüş: aksi halde 'cancel' mesajı iş bitene kadar işlenmez.

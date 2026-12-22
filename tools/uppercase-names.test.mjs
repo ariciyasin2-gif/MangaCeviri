@@ -36,3 +36,25 @@ test('Sıradan, çekimli ve nadir kelimeler ad sayılmaz', () => {
 test('Karışık harfli metin değişmez', () => {
   assert.equal(prepareSource('The necromancer met Jinwoo.'), 'The necromancer met Jinwoo.');
 });
+
+test('Sık geçen manga kelimeleri ad sanılmaz: küçük harfe iner ve sözlüğe girmez', () => {
+  const cases = [
+    ['YOU BRAT!', 'You brat!'], ['KILL GOBLINS FIRST.', 'Kill goblins first.'], ['I TRIED TO APPEASE THEM.', 'I tried to appease them.'],
+    ['LOOK, WEREWOLVES!', 'Look, werewolves!'], ['DODGE! NOW!', 'Dodge! Now!'], ['CALL THE BUTLER, EMPRESS.', 'Call the butler, empress.'],
+  ];
+  for (const [raw, expected] of cases) {
+    const text = prepareSource(raw);
+    assert.equal(text, expected);
+    assert.deepEqual(Object.keys(protectedGlossary(normalizeRequest({balloons: [{id: 'a', text}]}))), [], raw);
+  }
+});
+
+test('Cümle başındaki fiil ada, seslenilen sıradan kelime özel ada dönüşmez', () => {
+  const names = raw => Object.keys(protectedGlossary(normalizeRequest({balloons: [{id: 'a', text: prepareSource(raw)}]})));
+  assert.deepEqual(names('GIVE JINWOO THE POTION.'), ['Jinwoo']);
+  assert.deepEqual(names('SAVE HAEIN!'), ['Haein']);
+  assert.deepEqual(names('SOLDIERS, ATTACK!'), []);
+  assert.deepEqual(names('DOCTOR, PLEASE HELP HER.'), []);
+  assert.deepEqual(names('ROSE, COME HERE!'), ['Rose']);
+  assert.deepEqual(names('BAEK YOONHO IS HERE.'), ['Baek Yoonho']);
+});
