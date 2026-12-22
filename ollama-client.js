@@ -117,20 +117,20 @@ export class OllamaClient {
       if (reply.cut) throw Error('Ollama çevirisi tamamlanmadan kesildi.');
       return reply.text.replace(/\s+/g, ' ').trim();
     } };
-    const sources = request.balloons.map(b => b.text.replace(/\s+/g, ' '));
-    let lines = [];
-    if (sources.length > 1 && !sources.some(s => IDIOMS.has(idiomKey(s))) && sources.join('\n').length <= GEMMA_BATCH_CHARS) {
-      const reply = await ask(sources.join('\n'));
-      lines = reply.cut ? [] : reply.text.split(/\n+/).map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
-      if (lines.length !== sources.length) lines = [];
-    }
     const valid = (text, balloon) => { try { C.validate([text], { balloons: [balloon], glossary: dictionary }); return true; } catch { return false; } };
+    // Deyim kalıbı olan balon isteğe girmez; kalanlar yine tek istekte çevrilir (önceden bir deyim bütün grubu tek tek istekle çevirtiyordu).
+    const idioms = request.balloons.map(b => { const tr = IDIOMS.get(idiomKey(b.text)); return tr && !C.terms(b.text, dictionary).length && valid(tr, b) ? tr : null; });
+    const rest = request.balloons.filter((_, i) => !idioms[i]), sources = rest.map(b => b.text.replace(/\s+/g, ' ')), lines = new Map();
+    if (sources.length > 1 && sources.join('\n').length <= GEMMA_BATCH_CHARS) {
+      const reply = await ask(sources.join('\n')), rows = reply.cut ? [] : reply.text.split(/\n+/).map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
+      if (rows.length === sources.length) rest.forEach((b, i) => lines.set(b.id, rows[i]));
+    }
     const helper = new globalThis.MangaFlowChrome.ChromeBuiltinTranslator({});
     for (const [i, balloon] of request.balloons.entries()) {
       if (signal?.aborted) throw new DOMException('İptal edildi', 'AbortError');
-      const idiom = IDIOMS.get(idiomKey(balloon.text));
-      if (idiom && !C.terms(balloon.text, dictionary).length && valid(idiom, balloon)) { metrics.idiomHits++; out.push(idiom); continue; }
-      out.push(lines[i] && valid(lines[i], balloon) ? lines[i] : await helper.translateBalloon(model, balloon, request, dictionary, signal));
+      if (idioms[i]) { metrics.idiomHits++; out.push(idioms[i]); continue; }
+      const line = lines.get(balloon.id);
+      out.push(line && valid(line, balloon) ? line : await helper.translateBalloon(model, balloon, request, dictionary, signal));
     }
     return { translations: C.settle(out, request), engine, warnings: [], metrics: { elapsedMs: performance.now() - started, ...metrics } };
   }

@@ -43,3 +43,10 @@ test('Ollama akışlı yanıtı birleştirilir; done gelmeden kopan akış kesik
  const failed=new OllamaClient(async url=>url.endsWith('/api/tags')?tags():ndjson([{error:'model yüklenemedi'}]));
  await assert.rejects(()=>failed.translateGemma(request('Where are you?'),opts,engine,0),/model yüklenemedi/);
 });
+test('Deyim içeren grupta kalan balonlar yine tek istekte çevrilir',async()=>{
+ const sent=[];
+ const c=new OllamaClient(async(url,init)=>{if(url.endsWith('/api/tags'))return Response.json({models:[{name:'translategemma:4b',digest:'e'.repeat(64)}]});sent.push(JSON.parse(init.body).messages[0].content);return Response.json({done:true,message:{content:'Nereye gidiyorsun?\nBurada bekle.'}});});
+ const r=await c.translate({balloons:[{id:'1',text:'Where are you going?'},{id:'2',text:"I'm all ears."},{id:'3',text:'Wait here.'}],glossary:{}},opts);
+ assert.deepEqual(r.translations,['Nereye gidiyorsun?','Seni dinliyorum.','Burada bekle.']);
+ assert.equal(sent.length,1);assert.doesNotMatch(sent[0],/all ears/);assert.equal(r.metrics.idiomHits,1);
+});
