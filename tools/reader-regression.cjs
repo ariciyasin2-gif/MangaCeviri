@@ -29,13 +29,15 @@ function makeImage(pathname) {
 // exercises the real popup, service worker, tab scripts, storage and overlays.
 const fakeOffscreen = `
 const pendingImage='not-a-real-image';
+const twoBalloons=new Set(${JSON.stringify(['off','on'].map(memory=>'data:image/png;base64,'+makeImage('/comics/partial-'+memory+'/chapter/1.png').toString('base64')))});
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (message.target !== 'engine') return false;
   const contract = globalThis.MangaFlowTranslation;
   if (message.op === 'ocr') {
     if (message.data === pendingImage) return false;
     reply({ok: true, result: {width: 800, height: 600, lines: [
-      {text: 'HELLO, MY FRIEND!', confidence: 98, box: {x: 80, y: 80, w: 340, h: 44}}
+      {text: 'HELLO, MY FRIEND!', confidence: 98, box: {x: 80, y: 80, w: 340, h: 44}},
+      ...(twoBalloons.has(message.data) ? [{text: 'WAIT FOR ME!', confidence: 98, box: {x: 80, y: 400, w: 340, h: 44}}] : [])
     ]}});
     return false;
   }
@@ -66,7 +68,16 @@ async function prepareExtension(directory) {
   await fs.writeFile(worker,workerCode.replace('new ClaudeClient(undefined,',`new ClaudeClient(async (_,opts)=>{
     const body=JSON.parse(opts.body), input=JSON.parse(body.messages[0].content[0].text);
     (globalThis.fixtureCalls??=[]).push(input);
-    const translations=input.balloons.map(b=>({id:b.id,text:'Merhaba dostum!'}));
+    if(globalThis.fixtureHold){
+      globalThis.fixtureHold=false;
+      await new Promise((resolve,reject)=>{
+        const abort=()=>{globalThis.fixtureAborted=true;reject(opts.signal.reason);};
+        opts.signal.addEventListener('abort',abort,{once:true});
+        globalThis.fixtureRelease=()=>{opts.signal.removeEventListener('abort',abort);delete globalThis.fixtureRelease;resolve();};
+      });
+    }
+    if(globalThis.fixtureFail)return Response.json({type:'error',error:{type:'api_error',message:'fixture failure'}},{status:500});
+    const translations=input.balloons.slice(globalThis.fixtureOmitFirst?1:0).map(b=>({id:b.id,text:'Merhaba dostum!'}));
     return Response.json({content:[{type:'text',text:JSON.stringify({translations})}]});
   },`));
   manifest.content_scripts = [];
@@ -279,6 +290,64 @@ async function checkOverlayLayout(browser) {
   await page.close();
 }
 
+// Claude modunda ücretli istek: başarısız, yarım ya da sonucu bilinmeyen istek yalnızca elle yeniden gönderilir.
+async function checkPaidRequests({browser,worker,site}) {
+  const calls=()=>worker.evaluate(()=>globalThis.fixtureCalls?.length||0);
+  const fixture=values=>worker.evaluate(values=>void Object.assign(globalThis,values),values);
+  const setSettings=patch=>worker.evaluate(async patch=>{
+    const key='mangaflow.settings',saved=(await chrome.storage.local.get(key))[key];
+    await chrome.storage.local.set({[key]:{...saved,...patch}});
+  },patch);
+  const until=async(message,check)=>{
+    for(let i=0;i<120;i++){if(await check())return;await new Promise(resolve=>setTimeout(resolve,100));}
+    throw Error(message);
+  };
+  // Kuyruk 1,5 saniyede bir beslenir; istek tekrarlanacaksa bu sürede görünür.
+  const expectQuiet=async(page,before,message)=>{await page.waitForTimeout(3600);assert.equal(await calls(),before,message);};
+  const open=async pathname=>{
+    const page=await browser.newPage();
+    await page.goto(site+pathname);
+    const id=await worker.evaluate(async url=>(await chrome.tabs.query({})).find(tab=>tab.url===url).id,page.url());
+    const send=message=>worker.evaluate(({id,message})=>chrome.tabs.sendMessage(id,message),{id,message});
+    const status=async()=>{try{return (await send({type:'getStatus'})).status;}catch{return {};}};
+    // Sayfa yenilenmeden bölüm değiştiren okuyucu: önce adres, sonra görsel değişir.
+    const go=pathname=>page.evaluate(pathname=>{
+      history.pushState({},'',pathname);
+      document.querySelectorAll('img').forEach(img=>img.remove());
+      const img=new Image(800,600);
+      img.src=pathname+'.png';
+      document.body.append(img);
+    },pathname);
+    return {page,send,status,go};
+  };
+
+  for (const chapterMemory of [false,true]) {
+    const memory=chapterMemory?'on':'off';
+    await setSettings({translationMode:'claude',autoTranslate:true,chapterMemory});
+    for (const [kind,flag] of [['fail','fixtureFail'],['partial','fixtureOmitFirst']]) {
+      const series='/comics/'+kind+'-'+memory;
+      await fixture({[flag]:true});
+      let before=await calls();
+      const {page,send,status,go}=await open(series+'/chapter/1');
+      await until(kind+': ilk istek sonuçlanmadı',async()=>{const s=await status();return s.failed===1||s.partial===1;});
+      assert.equal(await calls(),before+1);
+      await fixture({[flag]:false});
+      await go(series+'/chapter/2');
+      await until(kind+': sonraki bölüm çevrilmedi',async()=>(await status()).done===1);
+      assert.equal(await calls(),before+2);
+      await go(series+'/chapter/1');
+      await until('Önceki bölüme dönülmedi',async()=>(await status()).total===1);
+      before+=2;
+      await expectQuiet(page,before,`Bölüme dönünce ücretli istek kendiliğinden yeniden gönderildi (${kind}, bölüm hafızası ${memory}).`);
+      await send({type:'translateNow'});
+      await until(kind+': elle yeniden deneme çalışmadı',async()=>(await status()).done===1);
+      assert.equal(await calls(),before+1);
+      await page.close();
+    }
+  }
+  console.log('PASS Başarısız ya da yarım Claude sayfası bölüm değiştirip dönünce yeniden gönderilmez, elle çeviri gönderir.');
+}
+
 async function main() {
   const work = await fs.mkdtemp(path.join(os.tmpdir(), 'mangaflow-global-toggle-'));
   let browser, server;
@@ -387,6 +456,8 @@ async function main() {
     await first.waitForFunction(()=>document.querySelectorAll('#mangaflow-root > div').length===2,null,{timeout:9000});
     assert.equal(await calls(),before);
     console.log('PASS İki sekmede Claude → OPUS geçişi ve sonrasında sıfır Claude isteği.');
+    await Promise.all([first.close(),second.close()]);
+    await checkPaidRequests({browser,worker,site});
   } catch (error) {
     watch.failed(error);
     process.exitCode = 1;
