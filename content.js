@@ -20,6 +20,11 @@
     }
   }
   class ClaudeDeferred extends Error {}
+  // Aynı istek daha önce gönderildi ve tam sonucu alınamadı: ücretlenmiş olabilir, yalnızca elle yeniden gönderilir.
+  class ClaudeHeld extends Error {
+    constructor() { super('Önceki Claude isteği tamamlanmadığı için kendiliğinden yeniden gönderilmedi.'); }
+  }
+  const CLAUDE_RETRY = 'Claude çevirisi tamamlanamadı. Yeniden denemek için Geçerli sayfayı çevir düğmesini kullanın.';
   async function loadSettings() {
     const r = await chrome.storage.local.get(KEY);
     return sanitizeSettings(r[KEY]);
@@ -772,20 +777,41 @@
       this.deps = deps;
       this.partials = new Map();
       this.opusPlans = new Map();
-      this.claudeProgress = new Map();
-      this.resumable = new Map();
+      // Anahtarlar motor, sözlük ve görsel içeriğini taşır; ayar değişince kurulan yeni işlem hattı aynı kayıtları sürdürebilir.
+      this.claudeProgress = deps.paid?.progress ?? new Map();
+      this.resumable = deps.paid?.pages ?? new Map();
+    }
+    /** Ücretli isteğin sıra ve konuşma bağlamından bağımsız kimliği. */
+    paidId(engine, request) {
+      return Contract.storageIdentity(engine, {balloons:[...request.balloons].sort((a,b)=>a.id<b.id?-1:1), glossary:request.glossary});
+    }
+    /** Ücretli modda önbellek hatası "kayıt yok" sayılmaz: kayıtlı çeviri görülemeden istek kendiliğinden gönderilmez. */
+    async cachedPaid(identity, version, manual) {
+      const {cache} = this.deps;
+      if (!cache.read) return cache.get('tr',identity,version);
+      try { return await cache.read('tr',identity,version); }
+      catch {
+        if (manual) return undefined;
+        const message = 'Çeviri önbelleği okunamadı; ücretli Claude isteği gönderilmedi. Yeniden denemek için Geçerli sayfayı çevir düğmesini kullanın.';
+        this.deps.onWarning?.(message);
+        throw Error(message);
+      }
     }
     /** İki görsele yayılmış cümle: ham parçalar tek cümle çevrilir (önbellekli), Türkçesi parçalara bölünür. */
-    async translateJoined(texts,signal,previous,memory,contextCurrent){const {translator,cache,settings}=this.deps;
+    async translateJoined(texts,signal,previous,memory,contextCurrent,paidJob){const {translator,cache,settings}=this.deps;
       const request=Contract.normalizeRequest({balloons:[{id:'joined',text:Contract.prepareSource(Contract.joinSources(texts),settings.glossary)}],glossary:settings.glossary});
       const description=await translator.describe(signal);
       if(previous?.length) {
         if(description.engine.id==='claude')request.previous=previous;
         if(description.engine.id==='hybrid' && globalThis.MangaFlowHybrid.needsPrior(request))request.previous=previous.slice(-3);
       }
-      const identity=await Contract.storageIdentity(description.engine,request);let r=await cache.get('tr',identity,description.engine.version);
+      const claude=description.engine.id==='claude',paidId=claude ? await this.paidId(description.engine,request) : null;
+      const identity=await Contract.storageIdentity(description.engine,request);let r=claude ? await this.cachedPaid(identity,description.engine.version) : await cache.get('tr',identity,description.engine.version);
       if(signal)abortIfNeeded(signal);
-      if(!r){if(contextCurrent && !contextCurrent())throw new ClaudeMemoryChanged();r=await translator.translate(request,signal,description.engine,{memory});if(signal)abortIfNeeded(signal);Contract.validate(r.translations,request);if(!r.skipCache)await cache.put('tr',await Contract.storageIdentity(r.engine,request),r,r.engine.version);}
+      if(!r){if(contextCurrent && !contextCurrent())throw new ClaudeMemoryChanged();
+        try{r=await translator.translate(request,signal,description.engine,{memory,onStart:()=>paidJob?.start(paidId)});}
+        catch(e){if((e instanceof ClaudeMemoryChanged && e.memory)||(e instanceof ClaudeCredentialError && !e.stale))paidJob?.unsent(paidId);throw e;}
+        if(signal)abortIfNeeded(signal);Contract.validate(r.translations,request);if(r.engine.id==='claude')paidJob?.settle(paidId);if(!r.skipCache)await cache.put('tr',await Contract.storageIdentity(r.engine,request),r,r.engine.version);}
       return { parts:Contract.splitTranslation(r.translations[0],texts), engine:r.engine.id };}
     async download(url, signal) {
       let data;
@@ -939,14 +965,14 @@
         glossary:Object.entries(settings.glossary||{}).sort(([a],[b])=>a.localeCompare(b))
       })) : null;
       abortIfNeeded(signal);
-      const replayKey=paidJob && pageIdentity ? JSON.stringify([paidJob.chapter,pageIdentity]) : null;
-      const recovered = this.resumable.get(replayKey);
-      if (recovered && (!recovered.partial || !paidJob.manual)) {
+      const replayKey=paidJob ? pageIdentity : null;
+      const recovered = replayKey && this.resumable.get(replayKey);
+      if (recovered && (!paidJob.manual || !(recovered.partial || recovered.fallback))) {
         const consume=recovered.partial ? () => this.resumable.delete(replayKey) : undefined;
         paidJob.onResume(consume,recovered.epoch===paidJob.contextEpoch());
         timing.engine = expected;
         timing.translationCacheHits = recovered.rows.filter(b=>b.tr).length;
-        return recovered.rows;
+        return recovered.rows.map(b=>({...b}));
       }
       let progress = this.claudeProgress.get(pageIdentity);
       const resuming = progress?.deferred && !paidJob?.manual;
@@ -970,6 +996,7 @@
           });
           return tr;
         };
+        const paidId = claude ? await this.paidId(expected,base) : null;
         const savedBatch = progress?.batches.get(start);
         let request, response, memoryOverride, requestedMemory, contextEpoch, responseIdentity;
         let cropsPromise;
@@ -992,7 +1019,7 @@
           }
           const identity=await Contract.storageIdentity(expected,request);
           abortIfNeeded(signal);
-          const cached=await cache.get('tr',identity,expected.version);
+          const cached=claude ? await this.cachedPaid(identity,expected.version,paidJob?.manual) : await cache.get('tr',identity,expected.version);
           abortIfNeeded(signal);
           if (claude && (liveSettings!==this.deps.settings || contextEpoch!==paidJob?.contextEpoch())) {
             memoryOverride=undefined;
@@ -1014,7 +1041,7 @@
               return {};
             }));
             if (liveSettings!==this.deps.settings || contextEpoch!==paidJob?.contextEpoch()) throw new ClaudeMemoryChanged();
-            return {crops,memory,onStart:paidJob?.start};
+            return {crops,memory,onStart:()=>paidJob?.start(paidId)};
           } : undefined;
           let job;
           try {
@@ -1035,6 +1062,15 @@
               } : null});
           } catch (e) {
             if (e instanceof ClaudeDeferred && progress) progress.deferred=true;
+            // Servis çalışanı bu iki durumda isteği göndermemiş ya da sunucu anahtarı ücretsiz reddetmiştir.
+            if ((e instanceof ClaudeMemoryChanged && e.memory) || (e instanceof ClaudeCredentialError && !e.stale)) paidJob?.unsent(paidId);
+            if (e instanceof ClaudeHeld && savedBatch) {
+              // Yarım kalan sayfanın gelen satırları gösterilir; eksikleri yalnızca elle istenir.
+              response=savedBatch;
+              responseIdentity=savedBatch.contextIdentity;
+              if (responseIdentity!==identity) mixedContext=true;
+              break;
+            }
             if (!(e instanceof ClaudeMemoryChanged)) throw e;
             abortIfNeeded(signal);
             memoryOverride=e.memory;
@@ -1042,6 +1078,7 @@
           }
           abortIfNeeded(signal);
           response=job.full;
+          if (claude && response.engine.id===expected.id && !response.translations.includes(null)) paidJob?.settle(paidId);
           if (job.complete) this.opusPlans.delete(identity);
           responseIdentity=!savedBatch || savedBatch.contextIdentity===identity ? identity : null;
           if (!responseIdentity) mixedContext=true;
@@ -1077,9 +1114,11 @@
       const incomplete=groups.some(group=>group.some(i=>!out[i].tr));
       if (progress) progress.deferred=false;
       if (claude && !incomplete) this.claudeProgress.delete(pageIdentity);
-      if (replayKey && (paidJob.detached() || (!incomplete && mixedContext))) {
-        this.resumable.set(replayKey,{rows:out,epoch:paidJob.startedEpoch(),partial:incomplete});
-        if (this.resumable.size>40) this.resumable.delete(this.resumable.keys().next().value);
+      // Tamamlanan sayfa bu sekmede saklanır: sanal okuyucuda görsel geri gelince bağlam farklı diye yeniden ücretlenmez.
+      if (replayKey && (paidJob.detached() || !incomplete)) {
+        this.resumable.set(replayKey,{rows:out.map(b=>({...b})),epoch:paidJob.startedEpoch() ?? paidJob.contextEpoch(),
+          partial:incomplete,fallback:out.some(b=>b.tr && b.engine!==expected.id)});
+        if (this.resumable.size>200) this.resumable.delete(this.resumable.keys().next().value);
       }
       timing.translationMs=performance.now()-trStart;
       return out;
@@ -1087,10 +1126,14 @@
   }
   const MAX_ATTEMPTS = 3;
   const MAX_ERRORS = 20;
-  function startPage(onDeactivate) {
+  // held: sonucu alınamamış ücretli istekler. Bölüm, ayar ve genel aç/kapat değişince de korunur; sayfa yenilenince boşalır.
+  function startPage(onDeactivate, held) {
     const session = new AbortController();
     let settings = { ...DEFAULT_SETTINGS };
-    const cache = new RemoteCache();
+    const cache = new RemoteCache(undefined, error => {
+      console.warn('Manga Çeviri önbelleği:', error?.message || error);
+      onWarning('Çeviri önbelleğine ulaşılamadı. Sonuçlar kaydedilmeyebilir.');
+    });
     void removeSiteCache().catch(() => {});
     const corrections = new Corrections(chrome.storage.local,hash53(location.origin));
     const overlay = new OverlayRenderer({onEdit(img,bubble,index,value) {
@@ -1139,12 +1182,15 @@
       if (parts.some(b=>b.edited||b.credit)) return;
       const memoryOptions=Contract.memoryOptions(settings);
       const previous=usingMemory()?memory.collect(ordered(),prevImg,settings.translationMode==='hybrid'?3:memoryOptions.memoryDepth):[];
-      const sig=generation+':'+hash53(JSON.stringify([texts,previous]));
+      // Claude'da birleşik cümle de ücretlidir: ayar ya da bağlam değişti diye aynı cümle yeniden gönderilmez.
+      const claude=settings.translationMode==='claude';
+      const sig=claude ? 'claude:'+hash53(JSON.stringify([texts,settings.claudeModel,settings.glossary])) : generation+':'+hash53(JSON.stringify([texts,previous]));
       let tr=stitchCache.get(sig);
       if(!tr){if(stitching.has(sig))return;stitching.add(sig);const gen=generation;
         const contextCurrent=()=>gen===generation && epoch===memory.epoch && (settings.translationMode!=='claude' || memoryOptions.memoryDepth===settings.memoryDepth);
-        try{tr=await pipeline.translateJoined(texts,session.signal,previous,memoryOptions,contextCurrent);}catch(e){if(!(e instanceof ClaudeMemoryChanged) && !session.signal.aborted && contextCurrent())onWarning("Sayfalar arası cümle birleştirilemedi.");return;}finally{stitching.delete(sig);}
-        if(!contextCurrent())return;stitchCache.set(sig,tr);if(stitchCache.size>500)stitchCache.delete(stitchCache.keys().next().value);}
+        try{tr=await pipeline.translateJoined(texts,session.signal,previous,memoryOptions,contextCurrent,paidLedger(manualTarget(prevImg)||manualTarget(img)));}catch(e){if(!(e instanceof ClaudeMemoryChanged) && !session.signal.aborted && contextCurrent())onWarning("Sayfalar arası cümle birleştirilemedi.");return;}finally{stitching.delete(sig);}
+        if(claude||contextCurrent()){stitchCache.set(sig,tr);if(stitchCache.size>500)stitchCache.delete(stitchCache.keys().next().value);}
+        if(!contextCurrent())return;}
       const byId=new Map(parts.map((b,i)=>[b.id,tr.parts[i]]));
       for(const [im,list] of [[prevImg,results.get(prevImg)],[img,results.get(img)]]){if(!list)continue;const next=list.map(b=>!b.edited && byId.has(b.id)?{...b,tr:byId.get(b.id),engine:tr.engine,issue:null}:b);
         results.set(im,next);
@@ -1161,7 +1207,8 @@
       timings.push(t);if(timings.length>100)timings.shift();};
     const isGemma=()=>settings.translationMode==='ollama';
     let prepared = new WeakMap();
-    const makePipeline=()=>new Pipeline({ ocr, translator, cache, corrections, warmup, prepared: isGemma() && settings.quickPreview ? prepared : undefined, rtl: settings.readingDirection === "rtl", onTiming, settings, onResult, onWarning });
+    let paid = {progress:new Map(), pages:new Map()};
+    const makePipeline=()=>new Pipeline({ ocr, translator, cache, corrections, warmup, paid, prepared: isGemma() && settings.quickPreview ? prepared : undefined, rtl: settings.readingDirection === "rtl", onTiming, settings, onResult, onWarning });
     let pipeline = makePipeline();
     // Hızlı ön çeviri: OCR + Chrome çevirisi kendi kuyruğunda; bitince aynı görsel TranslateGemma kuyruğuna girer (OCR önbellekten gelir).
     let previewTranslator=null,previewPipeline=null,previews=new WeakMap();
@@ -1185,7 +1232,25 @@
     let generation = 0;
     const permanentKeys = new Set(), pausedKeys = new Set(), credentialKeys = new Set(), noTextKeys = new Set();
     const paidJobs = new Set();
-    const blocked = key => permanentKeys.has(key) || credentialKeys.has(key);
+    const blocked = key => permanentKeys.has(key) || credentialKeys.has(key) || (settings.translationMode==='claude' && pausedKeys.has(key));
+    // Görsel sunucusu izni eksik olduğu için okunamayan görsellerin sunucuları.
+    const deniedOrigins = new Map();
+    let manualSent = new Set();
+    /** Ücretli istek defteri: istek gönderilmeden yazılır, tam sonuç gelince silinir. Elle verilen komut her isteği bir kez açar. */
+    function paidLedger(manual) {
+      const prior = new Set();
+      return {
+        start(id) {
+          const allowed = manual && !manualSent.has(id);
+          if (held.has(id) && !allowed) throw new ClaudeHeld();
+          if (manual) manualSent.add(id);
+          if (held.has(id)) prior.add(id);
+          held.add(id);
+        },
+        unsent(id) { manualSent.delete(id); if (!prior.has(id)) held.delete(id); },
+        settle(id) { held.delete(id); }
+      };
+    }
     function clearCredentialBlocks() {
       credentialKeys.clear();
       credentialWarning = undefined;
@@ -1193,6 +1258,8 @@
     const queue = new TaskQueue(1, (key, err) => {
       if (err instanceof PermanentError) permanentKeys.add(key);
       if (err.code==='no-text') noTextKeys.add(key);
+      const origin = /erişim izni gerekli: (https?:\/\/[^\s/]+)/.exec(err?.message || '')?.[1];
+      if (origin) deniedOrigins.set(key, origin);
       pushError(key, err);
     });
     const previewQueue = new TaskQueue(2, (key, err) => {
@@ -1212,16 +1279,23 @@
       errors.push({ src: src.slice(0, 80), message, time: Date.now() });
       if (errors.length > MAX_ERRORS) errors.shift();
     }
-    function applySettings(next) {
-      const prevTranslation=JSON.stringify(Contract.options(settings));
+    // Claude modunda yalnızca gönderilen isteği değiştiren ayarlar sayfayı baştan çevirir. OPUS izni, okuma yönü ve öteki motorların
+    // ayarları sonraki görsellerde geçerli olur; süren ücretli istek bunlar için iptal edilmez, tamamlanan sayfa yeniden ücretlenmez.
+    const translationKey = s => {
+      const o = Contract.options(s);
+      return JSON.stringify(o.translationMode==='claude' ? [o.translationMode,o.claudeModel,o.glossary] : [o,s.readingDirection]);
+    };
+    /** keepPaid: süren ücretli istek bitirilir; sonucu saklanır ve görsele dönülünce ücretsiz gösterilir. */
+    function applySettings(next, keepPaid) {
+      const prevTranslation=translationKey(settings);
       const prevMock = settings.debugMock;
-      const prevDirection=settings.readingDirection;
+      const wasFallback=settings.allowOpusFallback;
       const wasAuto=settings.autoTranslate, wasMemory=usingMemory();
       baseSettings = sanitizeSettings(next);
       settings = {...baseSettings, glossary: Memory.merge(baseSettings.glossary, seriesTerms)};
       if (wasMemory !== usingMemory()) memory.clear();
       if (!wasAuto && settings.autoTranslate) manualRun=null;
-      if(wasAuto&&!settings.autoTranslate){manualRun=null;generation++;queue.cancelAll({includeRunning:true});previewQueue.cancelAll({includeRunning:true});}
+      if(wasAuto&&!settings.autoTranslate){manualRun=null;generation++;queue.cancelAll({includeRunning:true,keep:paidJobs});previewQueue.cancelAll({includeRunning:true});}
       // Ön çeviri açıkken TranslateGemma görselleri tek tek bitirir; görünen görsel sırayı paylaşmaz.
       queue.setConcurrency(isGemma()&&settings.quickPreview?1:concurrencyFor(settings.profile));
       overlay.setShowOriginal(settings.showOriginal);
@@ -1231,13 +1305,13 @@
       overlay.setOverlayFont(settings.overlayFont);
       // Bu ayarlar mevcut çevirileri yenilemeden sonraki motor isteğine ulaşır.
       for (const stage of [pipeline,previewPipeline]) {
-        if (stage) stage.deps.settings = settings;
+        if (stage) Object.assign(stage.deps, {settings, rtl:settings.readingDirection==='rtl'});
       }
-      if (settings.debugMock !== prevMock || settings.readingDirection!==prevDirection || JSON.stringify(Contract.options(settings))!==prevTranslation || generation === 0) {
+      if (settings.debugMock !== prevMock || translationKey(settings)!==prevTranslation || generation === 0) {
         if (generation > 0) manualRun=null;
-        generation++;queue.cancelAll({includeRunning:true});
+        generation++;queue.cancelAll({includeRunning:true,keep:keepPaid ? paidJobs : undefined});
         memory.clear();
-        stitchCache.clear();
+        clearStitches();
         translator.local?.destroy();translator = makeTranslator();
         warmed = false;
         prepared = new WeakMap();
@@ -1254,9 +1328,19 @@
         lastEngine = 'Henüz çeviri yapılmadı';
         overlay.clear();
         if (settings.autoTranslate || manualRun) feedQueue();
-      } else if (!wasAuto && settings.autoTranslate) {
-        feedQueue();
+      } else {
+        translator.settings = settings;
+        if (settings.translationMode==='claude' && settings.allowOpusFallback && !wasFallback) {
+          // İzin verilince bekleyen sayfalar OPUS'la tamamlanabilir. Gönderilmiş ücretli istekleri "held" yine tutar.
+          permanentKeys.clear();
+          clearCredentialBlocks();
+          feedQueue();
+        } else if (!wasAuto && settings.autoTranslate) feedQueue();
       }
+    }
+    // Claude'un birleştirdiği cümleler ücretlidir; bölüm ya da ayar değişince silinmez.
+    function clearStitches() {
+      for (const sig of [...stitchCache.keys()]) if (!sig.startsWith('claude:')) stitchCache.delete(sig);
     }
     let warmed = false;
     /** İlk OCR önbellek kaçırmasında iki motoru paralel başlat. Sıcak sayfalarda ağır model yükleme. */
@@ -1287,6 +1371,9 @@
       const signal=AbortSignal.any([session.signal,controller.signal]);
       const check=pipeline.identifyImage(img,signal).then(key=>{
         if (signal.aborted || gen!==generation || watcher.states.get(img)!==state || key===state.contentKey) return;
+        // İçerik gerçekten değişti: yer tutucunun "yazı yok" ya da hata kaydı yeni görseli durdurmaz.
+        noTextKeys.delete(state.key);
+        permanentKeys.delete(state.key);
         watcher.drop(img);
         watcher.consider(img);
       }).catch(()=>{}).finally(()=>{
@@ -1342,6 +1429,8 @@
         return;
       }
       const stage = pipeline;
+      if (manualTarget(img)) pausedKeys.delete(key);
+      let sent = false;
       void queue.enqueue(key, prio, async signal => {
         const target = matchingImages(key).find(element => !completedElements.has(element));
         if (!target || gen !== generation || signal.aborted) return;
@@ -1358,16 +1447,20 @@
             memory.before(ordered,target,depth,ids,signal,job.epoch);
         };
         let consumeResume, paidEpoch, resumedMemory = true;
+        const manual = manualTarget(target), ledger = paidLedger(manual);
         const paidJob = {
-          chapter: scope.chapter,
-          manual: manualTarget(target),
-          start: () => {
-            if (imageState.reloadCheck) throw new ClaudeDeferred();
+          manual,
+          start: id => {
+            if (imageState.reloadCheck || gen!==generation) throw new ClaudeDeferred();
             if (!paidJob.manual && (watcher.states.get(target)!==imageState ||
                 !matchingImages(key).some(element=>watcher.states.get(element).prio!==null))) throw new ClaudeDeferred();
+            ledger.start(id);
+            sent = true;
             paidEpoch ??= memory.epoch;
             paidJobs.add(key);
           },
+          unsent: ledger.unsent,
+          settle: ledger.settle,
           detached: () => !!paidEpoch && watcher.states.get(target)!==imageState,
           contextEpoch: () => memory.epoch,
           startedEpoch: () => paidEpoch,
@@ -1410,6 +1503,13 @@
           retryAfter.delete(key);
         } catch (error) {
           if (error instanceof ClaudeDeferred) return;
+          if (error instanceof ClaudeHeld) {
+            if (!signal.aborted && gen===generation) {
+              permanentKeys.add(key);
+              onWarning(CLAUDE_RETRY);
+            }
+            return;
+          }
           if (!(error instanceof ClaudeCredentialError)) throw error;
           if (!signal.aborted && gen===generation && !error.stale && error.revision===credentialRevision) {
             credentialKeys.add(key);
@@ -1423,16 +1523,12 @@
         if (res !== "error" || gen !== generation || noTextKeys.has(key)) return;
         const n = (attempts.get(key) ?? 0) + 1;
         attempts.set(key, n);
-        // Claude her denemede ücret alabilir: hata sonrası kendiliğinden yeniden gönderilmez.
-        if (settings.translationMode === 'claude') {
+        // Claude her denemede ücret alabilir: gönderilmiş istek hata sonrası kendiliğinden yenilenmez.
+        // İstek gönderilmeden oluşan geçici hata (motor meşgul, önbellek kapalı) ücretsizdir ve öteki motorlardaki gibi yeniden denenir.
+        if (sent || permanentKeys.has(key) || n >= MAX_ATTEMPTS) {
           permanentKeys.add(key);
           retryAfter.delete(key);
-          onWarning('Claude çevirisi tamamlanamadı. Yeniden denemek için Geçerli sayfayı çevir düğmesini kullanın.');
-          return;
-        }
-        if (permanentKeys.has(key) || n >= MAX_ATTEMPTS) {
-          permanentKeys.add(key);
-          retryAfter.delete(key);
+          if (settings.translationMode === 'claude') onWarning(CLAUDE_RETRY);
           return;
         }
         retryAfter.set(key, Date.now() + 1000 * 2 ** n);
@@ -1475,7 +1571,7 @@
         previews.delete(img);
         updatePriority(key);
         if (!matchingImages(key).length) {
-          if (settings.translationMode !== 'claude' && !noTextKeys.has(key)) permanentKeys.delete(key);
+          if (!noTextKeys.has(key)) permanentKeys.delete(key);
           attempts.delete(key);
           retryAfter.delete(key);
         }
@@ -1486,9 +1582,10 @@
     function newChapter() {
       translator.hybrid?.clear();
       manualRun=null;warnings.length=0;
-      // Claude her istekte ücret alır: başarısız/yarım sayfanın engeli bölüm değişince de kalır,
-      // yoksa önceki bölüme dönünce sayfa kendiliğinden yeniden ücretlenir. Elle çeviri engeli kaldırır.
-      if (settings.translationMode !== 'claude') { permanentKeys.clear(); pausedKeys.clear(); }
+      // Claude her istekte ücret alır: başarısız/yarım isteği "held" defteri bölüm değişince de tutar, yoksa önceki
+      // bölüme dönünce sayfa kendiliğinden yeniden ücretlenir. Önbelleği temizlenen sayfalar da elle çeviriyi bekler.
+      permanentKeys.clear();
+      if (settings.translationMode !== 'claude') pausedKeys.clear();
       noTextKeys.clear();
       clearCredentialBlocks();
       attempts.clear();
@@ -1500,13 +1597,16 @@
       const key = scope.series, revision = ++scopeRevision;
       changingSeries = true;
       let dict = {};
+      let failed = false;
       try {
         if (key) dict = Contract.glossary((await chrome.storage.local.get(key))[key]);
-      } catch { onWarning('Seri sözlüğü okunamadı.'); }
+      } catch { failed = true; }
       if (revision !== scopeRevision || session.signal.aborted) return;
       seriesTerms = dict;
       changingSeries = false;
-      applySettings(baseSettings);
+      applySettings(baseSettings, true);
+      // applySettings uyarı listesini boşaltabilir; uyarı ondan sonra yazılır.
+      if (failed) onWarning('Seri sözlüğü okunamadı.');
       feedQueue();
     }
     function storageChanged(changes, area) {
@@ -1541,12 +1641,12 @@
         for (const [img, state] of watcher.states)
           if (img.isConnected && Memory.joinsNewChapter(img.getBoundingClientRect(), completedElements.has(img))) chapterOf.set(state, scope.chapter);
         memory.clear();
-        stitchCache.clear();
-        pipeline.resumable.clear();
+        clearStitches();
         newChapter();
         if (seriesChanged || usingMemory()) {
           generation++;
-          queue.cancelAll({includeRunning:true});
+          // Gönderilmiş ücretli istek bitirilir: sonucu saklanır, bu bölüme dönülünce ücretsiz gösterilir.
+          queue.cancelAll({includeRunning:true,keep:paidJobs});
           previewQueue.cancelAll({includeRunning:true});
         }
         if (seriesChanged) {
@@ -1621,18 +1721,38 @@
             break;
           case "translateNow":
             manualRun = new WeakMap();
+            manualSent = new Set();
             for (const img of document.querySelectorAll('img')) {
               const src=img.currentSrc || img.src;
               if (src && !img.closest('#'+HOST_ID)) manualRun.set(img,src);
             }
-            permanentKeys.clear(); pausedKeys.clear(); noTextKeys.clear();
+            permanentKeys.clear(); noTextKeys.clear();
+            if (settings.translationMode !== 'claude') pausedKeys.clear();
+            // Komut yalnızca bu bölümün görsellerini açar; başka bölümün bekleyen sayfası beklemeyi sürdürür.
+            else for (const [img, state] of watcher.states) if (inChapter(img) && manualTarget(img)) pausedKeys.delete(state.key);
             clearCredentialBlocks();
             attempts.clear();
             retryAfter.clear();
             errors.length = 0;
+            // Sayfa sınırında birleştirilemeyen ücretli cümleler de elle yeniden istenir; birleşmiş olanlar bellekten gelir.
+            if (settings.translationMode === 'claude') for (const img of ordered()) if (completedElements.has(img)) stitchAround(img);
             feedQueue();
             reply({ ok: true, status: status() });
             break;
+          // Menüde görsel sunucusu izni verilince: yalnızca bu sunuculardan okunamayan görseller yeniden denenir.
+          case "mt:retry-image-origins": {
+            if (!Array.isArray(msg.origins) || !msg.origins.every(o => typeof o === 'string')) throw Error('Geçersiz görsel sunucusu listesi.');
+            const origins = new Set(msg.origins);
+            for (const [key, origin] of [...deniedOrigins]) {
+              if (!origins.has(origin)) continue;
+              for (const list of [deniedOrigins, permanentKeys, attempts, retryAfter]) list.delete(key);
+            }
+            for (let i = errors.length - 1; i >= 0; i--)
+              if ([...origins].some(origin => errors[i].message.endsWith('erişim izni gerekli: ' + origin))) errors.splice(i, 1);
+            feedQueue();
+            reply({ ok: true, status: status() });
+            break;
+          }
           case "settingsChanged":
             applySettings(msg.settings);
             reply({ ok: true, status: status() });
@@ -1657,7 +1777,7 @@
           case "clearChapter":
             translator.hybrid?.clear();
             memory.clear();
-            stitchCache.clear();
+            clearStitches();
             reply({ok:true});
             break;
           case "clearCorrections":
@@ -1673,6 +1793,7 @@
             manualRun = null;
             queue.cancelAll({includeRunning: true});
             prepared = new WeakMap();
+            paid = {progress:new Map(), pages:new Map()};
             pipeline = makePipeline();
             resetPreview();
             void Promise.all([cache.clear(),chrome.runtime.sendMessage({type:'clearEngineCache'}).then(r=>{
@@ -1690,7 +1811,7 @@
               overlay.clear();
               // Claude modunda temizlik, sayfadaki görselleri kendiliğinden yeniden ücretli çeviriye göndermez.
               if (settings.translationMode === 'claude') {
-                for (const state of watcher.states.values()) { permanentKeys.add(state.key); pausedKeys.add(state.key); }
+                for (const state of watcher.states.values()) pausedKeys.add(state.key);
                 onWarning('Önbellek temizlendi. Bu sayfayı Claude ile yeniden çevirmek için Geçerli sayfayı çevir düğmesini kullanın.');
               }
               reply({ok: true, status: status()});
@@ -1724,10 +1845,12 @@
       // RemoteCache bağlantısını arka plan yönetir.
     }
     const initialGeneration = generation;
-    void loadSettings().catch(() => DEFAULT_SETTINGS).then(async (s) => {
+    let settingsFailed = false;
+    void loadSettings().catch(() => { settingsFailed = true; return DEFAULT_SETTINGS; }).then(async (s) => {
       if (session.signal.aborted) return;
       if (generation === initialGeneration) baseSettings = s;
       await readSeries();
+      if (settingsFailed) onWarning('Ayarlar okunamadı; varsayılan ayarlar kullanılıyor.');
       if (!session.signal.aborted) watcher.start();
     });
     return destroy;
@@ -1737,8 +1860,9 @@
     const allowed = origins => Array.isArray(origins) && origins.includes(location.origin);
     window.__mangaflow?.destroy();
     let stopPage, stopped = false, revision = 0;
+    const held = new Set();
     function applyPower(enabled) {
-      if (enabled) stopPage ??= startPage(destroy);
+      if (enabled) stopPage ??= startPage(destroy, held);
       else {
         try { stopPage?.(); } finally { stopPage = undefined; }
       }

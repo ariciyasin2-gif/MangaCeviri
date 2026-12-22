@@ -69,10 +69,10 @@
       }
       return true;
     }
-    /** Yalnızca henüz başlamamış görevleri iptal eder (çalışanlara dokunmaz) veya hepsini. */
+    /** Yalnızca henüz başlamamış görevleri iptal eder (çalışanlara dokunmaz) veya hepsini. `keep` içindeki anahtarlar sürer. */
     cancelAll(opts = {}) {
       for (const t of [...this.tasks.values()]) {
-        if (!t.started || opts.includeRunning) this.cancel(t.key);
+        if ((!t.started || opts.includeRunning) && !opts.keep?.has(t.key)) this.cancel(t.key);
       }
     }
     pump() {
@@ -321,9 +321,11 @@
       if (!r?.ok) throw Error(r?.error || "Önbellek yanıt vermedi.");
       return r;
     }
+    // Hatayı "kayıt yok"tan ayırır: ücretli çeviride kayıtlı sonuç görülemeden istek gönderilmez.
+    async read(store, key, version) { return (await this.call({op: "get", store, key, version})).value ?? void 0; }
     // Önbellek erişilemezse çeviri durmaz: okuma boş döner, yazma atlanır. Temizleme hatası kullanıcıya gösterilir.
     async get(store, key, version) {
-      try { return (await this.call({op: "get", store, key, version})).value ?? void 0; }
+      try { return await this.read(store, key, version); }
       catch (e) { this.warn(e); return void 0; }
     }
     async put(store, key, value, version) {
