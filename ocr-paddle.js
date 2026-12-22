@@ -209,6 +209,7 @@ export async function recognizeImage(img, width, height, deps, opts = {}, signal
       const retryAngles = d.confidence < 78 && g.box.h > g.box.w * 1.25 ? [90, -90]
         : d.confidence < 68 && g.box.w > g.box.h * 1.5 ? [12, -12] : [];
       if (retryAngles.length) {
+        await step(); // Bir gruptaki 8 satırın 16 denemesi iptali saniyelerce bekletmesin.
         try {
           for (const angle of retryAngles) {
             const crop = rotatedCrop(img, g.box, makeCanvas, angle);

@@ -62,11 +62,16 @@ if(m.op==='cancel'){jobs.get(m.requestId)?.abort();reply({ok:true});return false
 if(!['ocr','warmupOcr','warmup','translate','describe','hybridReview'].includes(m.op)){reply({ok:false,error:'Bilinmeyen motor işlemi'});return false;}
 if(waiting>=8){reply({ok:false,busy:true,error:'Motor kuyruğu dolu; daha sonra yeniden deneyin'});return false;}
 const controller=new AbortController(),signal=controller.signal,id=m.requestId||crypto.randomUUID();jobs.set(id,controller);waiting++;beat(true);const arrived=performance.now();const lane=m.op==='ocr'||m.op==='warmupOcr'?'ocr':'tr';
-lanes[lane]=lanes[lane].catch(()=>{}).then(async()=>{let abort,deadline,timedOut=false,cut=false,job=0;try{if(signal.aborted)throw new DOMException('İptal edildi','AbortError');
-const limit=m.op==='ocr'?300000:m.op==='describe'?60000:180000,left=REQUEST_BUDGET-(performance.now()-arrived);
+const leave=()=>{if(jobs.get(id)===controller)jobs.delete(id);waiting--;if(!waiting)beat(false);};
+// Sırada beklerken iptal edilen iş hemen yanıtlanır ve kuyruktaki yerini boşaltır; yoksa hızlı kaydırmada
+// bırakılmış işler 8'lik sınırı doldurup ekrandaki görseli "meşgul" yanıtıyla geri çevirtirdi.
+const dropped=()=>{leave();reply({ok:false,error:'İptal edildi'});};signal.addEventListener('abort',dropped,{once:true});
+lanes[lane]=lanes[lane].catch(()=>{}).then(async()=>{if(signal.aborted)return;signal.removeEventListener('abort',dropped);let abort,deadline,timedOut=false,cut=false,job=0;try{
+const limit=m.op==='ocr'?REQUEST_BUDGET:m.op==='describe'?60000:180000,left=REQUEST_BUDGET-(performance.now()-arrived);
 if(left<MIN_RUN){reply({ok:false,busy:true,error:'Motor kuyruğu uzun sürdü; görsel birazdan yeniden denenecek'});return;}
-cut=left<limit;if(lane==='tr'){activeId=id;clearTimeout(idle);}
-abort=()=>{if(lane==='ocr'){if(timedOut)cancelPaddle();}else cancelTranslation(id,timedOut,job);state='İşlem iptal edildi';};signal.addEventListener('abort',abort,{once:true});
+// Kuyrukta beklemeden süresini dolduran iş "meşgul" sayılmaz; aynı görsel boşuna yeniden denenmez.
+cut=left<limit-1000;if(lane==='tr'){activeId=id;clearTimeout(idle);}
+abort=()=>{if(lane==='ocr'){if(timedOut)cancelPaddle();}else cancelTranslation(id,timedOut&&job>0,job);state='İşlem iptal edildi';};signal.addEventListener('abort',abort,{once:true});
 deadline=setTimeout(()=>{timedOut=true;controller.abort();},Math.min(limit,left));
 let result;if(m.op==='ocr')result=await recognizePaddle(m.data,signal,s=>state=s);else if(m.op==='warmupOcr'){await interrupted(warmupPaddle(s=>state=s),signal);result=true;}
 else if(m.op==='hybridReview'){
@@ -100,8 +105,6 @@ finally{
   clearTimeout(deadline);
   if(abort)signal.removeEventListener('abort',abort);
   if(job)pending.delete(job);
-  jobs.delete(id);
   if(lane==='tr'){activeId=null;scheduleUnload();}
-  waiting--;
-  if(!waiting)beat(false);
+  leave();
 }});return true;});

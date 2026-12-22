@@ -114,3 +114,33 @@ test('Şeffaf sayfadaki siyah harfler algılama ve tanıma aşamalarına ulaşı
   const result=await recognizeImage({},640,3000,deps);
   assert.equal(result.lines.length,4);
 });
+
+test('dbBoxes, kenara değen ve çapraz bağlanan bölgelerde basit başvuru çözümüyle aynı kutuları verir', () => {
+  const reference = (prob, w, h, o = PADDLE_DEFAULTS) => {
+    const seen = new Uint8Array(w * h), boxes = [];
+    for (let s = 0; s < w * h; s++) {
+      if (seen[s] || !(prob[s] > o.thresh)) continue;
+      const list = [s]; seen[s] = 1;
+      for (const i of list) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const x = i % w + dx, y = Math.floor(i / w) + dy, j = y * w + x;
+        if (x >= 0 && x < w && y >= 0 && y < h && !seen[j] && prob[j] > o.thresh) { seen[j] = 1; list.push(j); }
+      }
+      const xs = list.map(i => i % w), ys = list.map(i => Math.floor(i / w)), x0 = Math.min(...xs), y0 = Math.min(...ys), bw = Math.max(...xs) - x0 + 1, bh = Math.max(...ys) - y0 + 1;
+      if (Math.min(bw, bh) < o.minSize) continue;
+      let sum = 0; for (let y = y0; y < y0 + bh; y++) for (let x = x0; x < x0 + bw; x++) sum += prob[y * w + x];
+      if (sum / (bw * bh) < o.boxThresh) continue;
+      const d = bw * bh * o.unclip / (2 * (bw + bh));
+      boxes.push({ x: x0 - d, y: y0 - d, w: bw + 2 * d, h: bh + 2 * d, score: sum / (bw * bh), d });
+    }
+    return boxes;
+  };
+  let seed = 7, found = 0; const rand = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  for (let round = 0; round < 40; round++) {
+    const w = 24 + round, h = 20, prob = new Float32Array(w * h);
+    for (let k = 0; k < 6; k++) { const x0 = Math.floor(rand() * w), y0 = Math.floor(rand() * h), bw = 3 + Math.floor(rand() * 9), bh = 3 + Math.floor(rand() * 5);
+      for (let y = y0; y < Math.min(h, y0 + bh); y++) for (let x = x0; x < Math.min(w, x0 + bw); x++) prob[y * w + x] = 0.4 + rand() * 0.6; }
+    const expected = reference(prob, w, h); found += expected.length;
+    assert.deepEqual(dbBoxes(prob, w, h), expected);
+  }
+  assert.ok(found > 40);
+});
