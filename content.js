@@ -1486,7 +1486,10 @@
     function newChapter() {
       translator.hybrid?.clear();
       manualRun=null;warnings.length=0;
-      permanentKeys.clear(); pausedKeys.clear(); noTextKeys.clear();
+      // Claude her istekte ücret alır: başarısız/yarım sayfanın engeli bölüm değişince de kalır,
+      // yoksa önceki bölüme dönünce sayfa kendiliğinden yeniden ücretlenir. Elle çeviri engeli kaldırır.
+      if (settings.translationMode !== 'claude') { permanentKeys.clear(); pausedKeys.clear(); }
+      noTextKeys.clear();
       clearCredentialBlocks();
       attempts.clear();
       retryAfter.clear();
