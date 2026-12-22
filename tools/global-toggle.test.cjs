@@ -229,6 +229,8 @@ async function main() {
     await Promise.all([first, second, pending, whileDisabled].map(expectTranslation));
     assert.equal(await offscreenCount(popup), 1);
     console.log('PASS Yeniden açınca önceden açık sekmeler ve kapalıyken açılan sekme çeviriye döner.');
+    // Açık kalan sekmeler de Claude'a geçince istek gönderir; geç gelen istek aşağıdaki "son istek" denetimlerini şaşırtır.
+    await Promise.all([first, second, pending, whileDisabled].map(tab => tab.close()));
     await worker.evaluate(()=>chrome.storage.local.set({
       'mangaflow.settings':{translationMode:'claude',chapterMemory:true,memoryDepth:6,autoTranslate:true},
       'mangaflow.claudeKey':'fixture'
@@ -268,7 +270,8 @@ async function main() {
     await reader.close();
     const same = await openTab('/comics/alpha/chapter/3');
     await expectTranslation(same);
-    assert.equal((await calls()).at(-1).glossary.Jinwoo,'Jinwoo');
+    assert.equal((await calls()).at(-1).glossary.Jinwoo,'Jinwoo',
+      'Seri sözlüğü son istekte yok. İsteklerin sözlükleri: '+JSON.stringify((await calls()).map(call=>call.glossary)));
     const other = await openTab('/comics/beta/chapter/1');
     await expectTranslation(other);
     assert.equal((await calls()).at(-1).glossary.Jinwoo,undefined);
