@@ -1,12 +1,47 @@
+![Manga Çeviri — Chrome ve Edge için İngilizceden Türkçeye manga çevirisi](docs/kapak.png)
+
 # Manga Çeviri
 
-> Eski adı: MangaFlow. Ayarlarınız, önbelleğiniz ve elle düzeltmeleriniz ad değişikliğinden etkilenmez.
+İngilizce manga ve webtoon sayfalarındaki konuşma balonlarını doğrudan Türkçe okuyun. Eklenti metni **PaddleOCR** ile tanır ve varsayılan olarak **OPUS-MT** ile bilgisayarınızda çevirir. Bu iki model pakete dahildir. API anahtarı gerekmez.
 
-İngilizce manga ve webtoon görsellerindeki metni PaddleOCR (PP-OCR) ile okuyup Türkçeye çeviren Chrome/Edge Manifest V3 eklentisi. OCR ve varsayılan OPUS-MT çevirisi cihazda çalışır. Claude API isteğe bağlı bir bulut seçeneğidir.
+<p align="center">
+  <a href="https://github.com/ariciyasin2-gif/MangaCeviri/releases/download/v0.7.0/MangaCeviri-0.7.0.zip"><img src="docs/indir.png" width="272" alt="Manga Çeviri 0.7.0 ZIP dosyasını indir"></a><br>
+  <strong>v0.7.0 · ZIP · 384 MB</strong> · <a href="https://github.com/ariciyasin2-gif/MangaCeviri/releases/tag/v0.7.0">Sürüm notları</a> · <a href="#kurulum">Kurulum</a>
+</p>
 
-> Bu eklentiyi benim direktiflerimle Claude Code geliştirdi.
+## Çeviri örneği
 
-**Kaynak sürümü 0.7.0.** [Değişiklikler](DEVAM_NOTLARI.md) · [0.7.0 GitHub sürüm sayfası](https://github.com/ariciyasin2-gif/MangaCeviri/releases/tag/v0.7.0)
+![Aynı panelde İngilizce Hello, my friend! ve Türkçe Merhaba dostum! balonları](docs/karsilastirma.png)
+
+**Orijinale göz atmak için** klavyede **1’in hemen solundaki tuşu** basılı tutun. Tuşu bırakınca Türkçe çeviri geri gelir.
+
+<p align="center">
+  <img src="docs/okuma.gif" width="480" alt="Tuşa basıldığında İngilizce metin görünüyor, bırakıldığında Türkçe geri geliyor.">
+</p>
+
+*Bu özgün paneldeki çeviri örnek veridir. GIF, eklentinin test ortamında kaydedilen tuş tepkisini gösterir.*
+
+## Kurulum
+
+![ZIP’i çıkarın, tarayıcının geliştirici modunu açın ve manifest.json içeren klasörü seçin.](docs/kurulum.png)
+
+1. **[MangaCeviri-0.7.0.zip](https://github.com/ariciyasin2-gif/MangaCeviri/releases/download/v0.7.0/MangaCeviri-0.7.0.zip)** dosyasını indirin. GitHub’ın otomatik oluşturduğu “Source code” arşivlerinde çeviri modelleri bulunmaz.
+2. ZIP’e sağ tıklayıp **Tümünü ayıkla** ile kalıcı bir klasöre çıkarın. Tarayıcı eklentiyi bu klasörden çalıştırır.
+3. Chrome’da `chrome://extensions`, Edge’de `edge://extensions` adresini açın. **Geliştirici modu** seçeneğini açın.
+4. **Paketlenmemiş öğe yükle** düğmesine basın. İçinde `manifest.json` bulunan klasörü seçin.
+5. Tarayıcının uzantılar menüsünden **Manga Çeviri** simgesini sabitleyin. Bir manga bölümü açıp simgeye tıklayın. **Bu sayfada etkinleştir** düğmesine basın ve istenirse siteye erişim izni verin.
+
+## Okuma menüsü
+
+**Geçerli sayfayı çevir** ile başlayın. **Otomatik çeviri** açıkken aşağı kaydırdıkça yeni görseller çevrilir. Yazı boyutunu kaydırıcıdan ayarlayabilir, **Orijinal metni göster** ile İngilizceye dönebilirsiniz.
+
+<p align="center">
+  <img src="docs/manga-ceviri-070.png" width="760" alt="Manga Çeviri 0.7.0 menüsünün açık ve koyu temada örnek sayfa durumuyla görünümü">
+</p>
+
+## Çeviri motorları
+
+Belleği az olan bilgisayarlarda **Chrome çevirisini hazırla** seçeneğini deneyebilirsiniz. Claude kullanımı isteğe bağlıdır ve ücretlidir.
 
 | Çeviri motoru | Durum |
 |---|---|
@@ -15,6 +50,26 @@
 | **Hibrit** | OPUS-MT ve yerel TranslateGemma. Ollama ve `translategemma:4b` gerekir. Claude kullanılmaz |
 | TranslateGemma 4B | Deneysel. Ollama ve ~3,3 GB model gerekir; yavaştır |
 | Claude API | İsteğe bağlı. Kendi API anahtarınızla çalışır ve kullanım ücretlidir |
+
+### İsteğe bağlı: Claude ile daha anlamlı çeviri
+
+Menüde **Çeviri → Çeviri motoru → Claude** seçilebilir. Çeviri, ücret bilgisinin altındaki onay düğmesine basınca başlar. Claude balonları kırpılmış görüntüleriyle birlikte görür: süslü yazıdaki OCR hatalarını düzeltir, deyimleri anlamına göre çevirir, konuşmanın tonunu ve sen/siz kullanımını korur.
+
+1. API hesabınızı ve kullanım bakiyenizi [Claude Platform](https://platform.claude.com/) üzerinden kontrol edin.
+2. **API Keys** bölümünden anahtar oluşturun, Manga Çeviri menüsündeki alana yapıştırıp **Kaydet ve sına**'ya tıklayın.
+3. Modeli menüden seçin. Maliyet model, metin ve görsel miktarına bağlıdır.
+
+Claude modunda balon metinleri, kırpılmış balon görüntüleri ve etkin genel ve seri sözlükleri Anthropic'e gönderilir. Bölüm hafızasını açarsanız önceki konuşmaların İngilizce ve Türkçe metinleri de gönderilebilir. API anahtarını Manga Çeviri ayarlarına girin. Anahtar, okuma sitelerinde çalışan betiklerin erişemediği, yalnızca eklenti menüsünün ve arka plan çalışanının okuyabildiği ayrı bir depoda saklanır. Claude hata verirse OPUS-MT ancak **OPUS-MT'ye dönüşe izin ver** seçiliyken devreye girer.
+
+Görseller başka bir alan adından geliyorsa menüde **Görsel sunucusuna izin ver ve çevir** düğmesi çıkar. 8 GB RAM yeterlidir; okurken gereksiz sekmeleri kapatmak akıcılığı artırır.
+
+## Sürüm geçmişi
+
+> Eski adı: MangaFlow. Ayarlarınız, önbelleğiniz ve elle düzeltmeleriniz ad değişikliğinden etkilenmez.
+
+> Bu eklentiyi benim direktiflerimle Claude Code geliştirdi.
+
+**Kaynak sürümü 0.7.0.** [Değişiklikler](DEVAM_NOTLARI.md) · [0.7.0 GitHub sürüm sayfası](https://github.com/ariciyasin2-gif/MangaCeviri/releases/tag/v0.7.0)
 
 ### 0.7.0 ile gelenler
 
@@ -25,6 +80,9 @@
 - **Düzeltmeler:** Elle düzeltilen balonlar okuma yönü değişince kaybolmaz. Kaydedilmemiş sözlük metni menü yenilenince silinmez.
 
 Güncellemeden sonra, metni artık farklı hazırlanan eski sayfalar bir kez yeniden çevrilir. Claude kullanıyorsanız bu sayfalar yeniden ücretlendirilebilir.
+
+<details>
+<summary>0.6.0 ve önceki sürümler</summary>
 
 ### 0.6.0 ile gelenler
 
@@ -90,26 +148,7 @@ Canlı Claude isteği ve gerçek bir manga sitesinde uzun süreli okuma bu sür�
 - **Uyumlu kaplama rengi:** Türkçe kutunun rengi, balonun altındaki görüntü bölgesinden (küçültülmüş kopyada, parlaklık ortancasıyla) örneklenir: koyu sistem kutularında koyu zemin + beyaz yazı, beyaz balonlarda beyaz zemin + siyah yazı.
 - **İlk yükleme maliyeti:** OPUS modeli tarayıcı oturumu başına bir kez yüklenir ve geliştirme makinesinde yaklaşık 7 sn sürdü (eskiden ~37 sn; model dosyalarının parça parça kopyalanması kaldırıldı). Yükleme ilk manga görseli görüldüğünde OCR ile paralel başlar. Model hazırken aynı makinede sayfa başına yaklaşık 7 sn (OCR ~3,8 sn + çeviri ~3,5 sn) ölçüldü; süre donanıma ve sayfadaki metin miktarına göre değişir.
 
-## Kolay kurulum (Node.js gerekmez)
-
-1. [0.7.0 sürüm sayfasından](https://github.com/ariciyasin2-gif/MangaCeviri/releases/tag/v0.7.0) **`MangaCeviri-0.7.0.zip`** dosyasını indirin. ZIP yaklaşık 384 MB ve PaddleOCR ile OPUS-MT modellerini içerir.
-2. ZIP'e sağ tıklayıp **Tümünü ayıkla** ile bir klasöre çıkartın (ör. `C:\MangaCeviri`). Bu klasörü silmeyin; Chrome eklentiyi oradan çalıştırır.
-3. Chrome'da `chrome://extensions` (Edge'de `edge://extensions`) sayfasını açın, sağ üstten **Geliştirici modu**nu açın.
-4. **Paketlenmemiş öğe yükle**'ye tıklayıp çıkarttığınız, içinde `manifest.json` bulunan klasörü seçin.
-5. Yapboz simgesinden Manga Çeviri'yi sabitleyin. Varsayılan çeviri motoru **OPUS-MT**'dir (konuşma diline daha uygun). Belleği az olan bilgisayarlarda menüden **Chrome çevirisini hazırla** ile daha hafif Chrome çevirisine geçebilirsiniz (Chrome 138+).
-6. Bir manga/webtoon bölümünde Manga Çeviri → **Bu sayfada etkinleştir** deyin, izin isterse **İzin ver**. Aşağı kaydırdıkça balonlar Türkçeye çevrilir.
-
-### İsteğe bağlı: Claude ile daha anlamlı çeviri
-
-Menüde **Çeviri → Çeviri motoru → Claude** seçilebilir. Çeviri, ücret bilgisinin altındaki onay düğmesine basınca başlar. Claude balonları kırpılmış görüntüleriyle birlikte görür: süslü yazıdaki OCR hatalarını düzeltir, deyimleri anlamına göre çevirir, konuşmanın tonunu ve sen/siz kullanımını korur.
-
-1. API hesabınızı ve kullanım bakiyenizi [Claude Platform](https://platform.claude.com/) üzerinden kontrol edin.
-2. **API Keys** bölümünden anahtar oluşturun, Manga Çeviri menüsündeki alana yapıştırıp **Kaydet ve sına**'ya tıklayın.
-3. Modeli menüden seçin. Maliyet model, metin ve görsel miktarına bağlıdır.
-
-Claude modunda balon metinleri, kırpılmış balon görüntüleri ve etkin genel ve seri sözlükleri Anthropic'e gönderilir. Bölüm hafızasını açarsanız önceki konuşmaların İngilizce ve Türkçe metinleri de gönderilebilir. API anahtarını Manga Çeviri ayarlarına girin. Anahtar, okuma sitelerinde çalışan betiklerin erişemediği, yalnızca eklenti menüsünün ve arka plan çalışanının okuyabildiği ayrı bir depoda saklanır. Claude hata verirse OPUS-MT ancak **OPUS-MT'ye dönüşe izin ver** seçiliyken devreye girer.
-
-Görseller başka bir alan adından geliyorsa menüde **Görsel sunucusuna izin ver ve çevir** düğmesi çıkar. 8 GB RAM yeterlidir; okurken gereksiz sekmeleri kapatmak akıcılığı artırır.
+</details>
 
 ## Geliştirici kurulumu
 
