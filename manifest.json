@@ -3,6 +3,12 @@
   "name": "Manga Çeviri",
   "version": "0.6.1",
   "description": "İngilizce manga görsellerini aşağı kaydırdıkça Türkçeye çevirir.",
+  "icons": {
+    "16": "assets/icons/icon-16.png",
+    "32": "assets/icons/icon-32.png",
+    "48": "assets/icons/icon-48.png",
+    "128": "assets/icons/icon-128.png"
+  },
   "minimum_chrome_version": "116",
   "permissions": [
     "storage",
@@ -20,7 +26,11 @@
   },
   "action": {
     "default_popup": "popup/popup.html",
-    "default_title": "Manga Çeviri"
+    "default_title": "Manga Çeviri",
+    "default_icon": {
+      "16": "assets/icons/icon-16.png",
+      "32": "assets/icons/icon-32.png"
+    }
   },
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"

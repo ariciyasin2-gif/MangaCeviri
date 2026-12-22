@@ -11,194 +11,222 @@
   </head>
   <body>
     <header class="top">
+      <img class="mark" src="../assets/icons/icon.svg" width="34" height="34" alt="" />
       <div class="brand">
-        <div class="logo" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="20" height="20"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H11l-4.2 3.6c-.5.4-1.3.1-1.3-.6V16A2.5 2.5 0 0 1 4 13.5z" fill="currentColor"/><path d="M8 8h8M8 11.5h5" stroke="#fff" stroke-width="1.8" stroke-linecap="round" opacity=".9"/></svg>
-        </div>
-        <div><h1>Manga Çeviri</h1><p class="sub">İngilizce → Türkçe</p></div>
+        <h1>Manga Çeviri</h1>
+        <p id="globalState">Ayar yükleniyor…</p>
       </div>
-      <span id="badge" class="badge" hidden>Bu sayfada kapalı</span>
+      <button id="globalToggle" class="power" type="button" aria-label="Manga Çeviri tüm sitelerde" title="Tüm sitelerde aç veya kapat" aria-pressed="false" disabled></button>
     </header>
+    <p id="globalError" class="alert" role="alert" hidden></p>
 
-    <section class="card global-control" aria-label="Manga Çeviri genel ayarı">
-      <div class="global-control-row">
-        <div>
-          <strong>Genel çeviri</strong>
-          <p id="globalState" class="note" aria-live="polite">Ayar yükleniyor…</p>
-        </div>
-        <button id="globalToggle" class="btn soft" type="button" aria-label="Manga Çeviri tüm sitelerde" aria-pressed="false" disabled>Aç</button>
+    <!-- Durum karesi: konuşma balonu sayfanın o anki durumunu söyler. Kendiliğinden değişen tek canlı bölge budur. -->
+    <section id="panel" class="panel" data-state="loading" aria-label="Sayfa durumu">
+      <div class="balloon" role="status">
+        <h2 id="panelTitle">Yükleniyor…</h2>
+        <p id="panelText"></p>
       </div>
-      <p id="globalError" class="warn" role="alert" hidden></p>
+      <div id="pageProgress" class="progress" hidden>
+        <div class="bar" aria-hidden="true"><i id="barDone"></i><i id="barPartial"></i><i id="barFailed"></i></div>
+        <p class="counts"><span id="progressText">Görsel bekleniyor</span><span id="engineStateText"></span></p>
+      </div>
     </section>
 
-    <section id="welcome" class="card hero" hidden>
-      <div class="hero-art" aria-hidden="true">
-        <svg viewBox="0 0 48 48" width="44" height="44"><rect x="6" y="6" width="36" height="36" rx="10" fill="currentColor" opacity=".14"/><path d="M15 17h18M15 23h12M15 29h15" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><circle cx="35" cy="33" r="7" fill="currentColor"/><path d="m32 33 2.2 2.2L38.4 31" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      </div>
-      <h2>Bu sayfayı Türkçe oku</h2>
-      <p id="permNote" class="note">Her siteyi “Bu sayfada etkinleştir” ile ayrı ayrı ekleyin. Eski izinler otomatik etkinleştirilmez. Görseller başka bir kökenden geliyorsa o köken için ayrıca izin isteyin.</p>
-      <button id="activate" class="btn primary block">Bu sayfada etkinleştir</button>
+    <section id="off" class="actions" aria-label="Eklentiyi aç" hidden>
+      <button id="globalOn" class="btn primary" type="button">Manga Çeviri’yi aç</button>
+      <p id="offCost" class="note cost" hidden>Seçili motor Claude. Açınca, otomatik çeviri açıksa okuma sayfalarınız ücretli çevrilir.</p>
     </section>
 
-    <main id="controls" hidden>
-      <p id="settingsNote" class="warn" role="alert" hidden></p>
-      <section class="card">
-        <div class="stats">
-          <div class="stat"><b id="statDone">0</b><span>Çevrildi</span></div>
-          <div class="stat"><b id="statQueued">0</b><span>Sırada</span></div>
-          <div class="stat"><b id="statRunning">0</b><span>İşleniyor</span></div>
-          <div class="stat"><b id="statFailed">0</b><span>Hata</span></div>
-        </div>
-        <div class="progress" aria-hidden="true"><span id="progressBar"></span></div>
-        <p class="progress-label"><span id="progressText">Görsel bekleniyor</span><span id="engineStateText"></span></p>
-        <div class="chips"><span class="chip" id="chipOcr">OCR</span><span class="chip" id="chipTr">Çeviri</span></div>
-        <p id="warningsText" class="warn" hidden></p>
-        <div id="grantNeeded" class="grant" hidden>
-          <p id="grantNeededText"></p>
-          <button id="grantNeededBtn" class="btn primary block">Görsel sunucusuna izin ver ve çevir</button>
-        </div>
-        <button id="translateNow" class="btn primary block">
-          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v4.5h-4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          Geçerli sayfayı çevir
-        </button>
-      </section>
+    <section id="welcome" class="actions" aria-label="Sayfayı etkinleştir" hidden>
+      <button id="activate" class="btn primary" type="button">Bu sayfada etkinleştir</button>
+      <p id="activateCost" class="note cost" hidden>Seçili motor Claude ve otomatik çeviri açık. Etkinleştirince görünen görseller ücretli çevrilir.</p>
+      <p id="permNote" class="note" role="status">Chrome bu site için izin ister. İzin verirseniz site sonraki ziyaretlerde kendiliğinden etkinleşir.</p>
+    </section>
 
-      <section class="card">
-        <h3>Okuma</h3>
-        <label class="toggle"><span>Otomatik çeviri<small>Kaydırdıkça görselleri çevir</small></span><input type="checkbox" id="auto" class="switch" /></label>
-        <label class="toggle"><span>Orijinal metni göster<small>Çevirileri gizler, özgün sayfayı gösterir</small></span><input type="checkbox" id="showOriginal" class="switch" /></label>
-        <label class="field">
-          <span class="field-head">Yazı boyutu <output id="fontScaleValue">%100</output></span>
-          <input type="range" id="fontScale" min="0.6" max="1.6" step="0.1" />
-        </label>
-        <label class="toggle">
-          <span>Yazı stilini eşleştir<small>Görseldeki font, kalınlık ve eğime yaklaşır.</small></span>
-          <input type="checkbox" id="matchTextStyle" class="switch" checked />
-        </label>
-        <label class="toggle">
-          <span>Yazı rengini eşleştir<small>Görseldeki renk ve belirgin konturu uygular.</small></span>
-          <input type="checkbox" id="matchTextColor" class="switch" checked />
-        </label>
-        <label class="field">
-          <span>Yazı tipi</span>
-          <select id="overlayFontChoice" aria-describedby="overlayFontHint">
-            <option value="">Otomatik eşleştir</option>
-            <option value="@system">Sistem yazı tipi</option>
-            <optgroup label="Manga yazı tipleri">
-              <option value="Bangers">Bangers · dar ve vurgulu</option>
-              <option value="Bungee">Bungee · kalın başlık</option>
-              <option value="Comic Relief">Comic Relief · yuvarlak diyalog</option>
-              <option value="Kalam">Kalam · eğik el yazısı</option>
-              <option value="Patrick Hand">Patrick Hand · doğal el yazısı</option>
-            </optgroup>
-            <option value="custom">Cihazımdaki yazı tipini kullan…</option>
-          </select>
-        </label>
-        <p id="overlayFontHint" class="note">Stil eşleştirme açıkken otomatik seçim her balona benzeyen bir manga fontu arar.</p>
-        <label id="overlayFontCustom" class="field" hidden>
-          <span>Kurulu yazı tipinin adı</span>
-          <input id="overlayFont" type="text" maxlength="80" placeholder="Örn. Comic Sans MS" autocomplete="off" spellcheck="false" aria-describedby="overlayFontCustomHint" />
-          <small id="overlayFontCustomHint" class="note">Birebir eşleşme için görseldeki fontun cihazında kurulu olması gerekir. Bulunamazsa sistem fontu kullanılır.</small>
-        </label>
-        <label class="field">Okuma yönü
-          <select id="readingDirection"><option value="ltr">Soldan sağa (manhwa / webtoon)</option><option value="rtl">Sağdan sola (Japon manga)</option></select>
-        </label>
-      </section>
+    <section id="pageActions" class="actions" aria-label="Sayfa işlemleri" hidden>
+      <div id="grantNeeded" class="stack" hidden>
+        <button id="grantNeededBtn" class="btn primary" type="button">Görsel sunucusuna izin ver ve çevir</button>
+        <p id="grantNeededText" class="note wrap" role="status"></p>
+      </div>
+      <button id="translateNow" class="btn primary" type="button">Geçerli sayfayı çevir</button>
+      <p id="translateCost" class="note cost" hidden>Claude ile ücretli çevrilir.</p>
+      <p id="actionNote" class="alert" role="alert" hidden></p>
+      <p id="warningsText" class="alert calm" hidden></p>
+      <div class="quick">
+        <label class="toggle"><span>Otomatik çeviri<small id="autoHint">Kaydırdıkça görselleri çevirir</small></span><input type="checkbox" id="auto" class="switch" /></label>
+        <label class="toggle"><span>Orijinal metni göster</span><input type="checkbox" id="showOriginal" class="switch" /></label>
+        <label class="range"><span>Yazı boyutu</span><input type="range" id="fontScale" min="0.6" max="1.6" step="0.1" /><output id="fontScaleValue">%100</output></label>
+      </div>
+    </section>
 
-      <section class="card">
-        <h3>Çeviri</h3>
-        <label class="field">Çeviri motoru
-          <select id="translationMode">
-            <option value="opus">OPUS-MT (önerilen)</option>
-            <option value="hybrid">Hibrit · OPUS-MT + TranslateGemma</option>
-            <option value="chrome">Chrome çevirisi (alternatif)</option>
-            <option value="claude">Claude (kendi API anahtarınla)</option>
-            <option value="ollama">TranslateGemma 4B (deneysel)</option>
-          </select>
-        </label>
-        <p id="hybridNote" class="note info" hidden>Sık kullanılan kalıplar anında çevrilir. Diğer replikler için önce OPUS-MT sonucu görünür. Seçilen replikler, gerektiğinde önceki en fazla üç İngilizce replikle birlikte yerel TranslateGemma’ya gönderilir. Claude kullanılmaz. Belleği korumak için modeller sırayla yüklenebilir.</p>
-        <p class="note" id="hybridStats" hidden aria-live="polite"></p>
-        <button id="prepareChrome" class="btn soft block">Chrome çevirisini hazırla</button>
-        <p id="chromeNote" class="note info" aria-live="polite">Chrome yerleşik çeviri kontrol ediliyor. Çeviri bu bilgisayarda yapılır; konuşma metni çeviri sunucusuna gönderilmez. İngilizce→Türkçe dil paketini ilk kullanımda Chrome indirir.</p>
-        <div id="claudeBox" class="claude" hidden>
-          <p class="note">İsteğe bağlı. OCR ve tam sayfa görseli bu cihazda işlenir. Claude seçilince balon metinleri, kırpılmış balon görüntüleri ve etkin genel ve seri sözlükleri Anthropic'e gönderilir. Bağlantı sınaması ve çeviri ücretli olabilir. OPUS-MT'ye dönüş yalnızca aşağıdaki seçeneğe izin verirseniz yapılır.</p>
-          <label class="field">API anahtarı<input id="claudeKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-..." /></label>
-          <label class="field">Claude modeli
-            <select id="claudeModel"><option value="claude-haiku-5-5">Haiku 5.5 (hızlı, ucuz, önerilen)</option><option value="claude-sonnet-5-5">Sonnet 5.5 (daha iyi, ~20 kat pahalı)</option><option value="claude-opus-5-5">Opus 5.5 (en iyi, ~40 kat pahalı)</option></select>
+    <main id="controls" aria-label="Ayarlar" hidden>
+      <details class="section" id="sectionReading">
+        <summary><span>Okuma</span><span class="hint" id="hintReading"></span></summary>
+        <div class="body">
+          <label class="field"><span>Okuma yönü</span>
+            <select id="readingDirection"><option value="ltr">Soldan sağa (manhwa, webtoon)</option><option value="rtl">Sağdan sola (Japon manga)</option></select>
           </label>
-          <div class="row"><button id="saveClaude" class="btn primary">Kaydet ve sına</button><button id="removeClaude" class="btn ghost danger">Anahtarı sil</button></div>
-          <div class="usage"><p id="claudeUsage" class="note" aria-live="polite">Henüz ücretli Claude isteği yok.</p><button id="resetClaudeUsage" class="btn ghost" type="button">Sayacı sıfırla</button></div>
-          <p class="note">Sayaç, bu eklentinin gönderdiği isteklerin token sayısını Anthropic liste fiyatıyla hesaplar. Yaklaşık bir değerdir; kesin tutarı Claude Console'daki faturanızda görürsünüz.</p>
-          <p id="claudeNote" class="note info" aria-live="polite">Anahtar almak için console.anthropic.com adresinde hesap açın, bakiye yükleyin ve API Keys bölümünden anahtar oluşturun.</p>
-        </div>
-        <label class="toggle"><span>TranslateGemma 4B<small>Deneysel · yerel Ollama ile, yavaş</small></span><input type="checkbox" id="gemmaEnabled" class="switch" /></label>
-        <button id="toggleGemma" class="btn soft block" type="button" aria-pressed="false">TranslateGemma'yı aç</button>
-        <p id="gemmaNote" class="note" aria-live="polite">Ollama ve translategemma:4b modeli gerekir. Düğme çeviri motorunu açar/kapatır; Ollama uygulamasını kapatmaz.</p>
-        <label class="toggle"><span>Önce Chrome çevirisini göster<small>TranslateGemma hazır olunca yerine geçer</small></span><input type="checkbox" id="quickPreview" class="switch" /></label>
-        <label class="toggle"><span>OPUS-MT'ye dönüşe izin ver<small>Seçilen motor hata verirse OPUS-MT kullan</small></span><input type="checkbox" id="allowOpusFallback" class="switch" /></label>
-      </section>
-
-      <details class="card fold">
-        <summary><span>Bölüm hafızası</span></summary>
-        <div class="fold-body">
-          <label class="toggle"><span>Önceki konuşmaları kullan<small>Claude API için geçerlidir. Hibrit mod gerektiğinde önceki en fazla üç İngilizce repliği yerel olarak kullanır.</small></span><input type="checkbox" class="switch" id="chapterMemory"></label>
-          <p class="note info">Açıkken önceki İngilizce ve Türkçe konuşmalar Claude’a gönderilir. Bu, API ücretini artırabilir. Bölüm değişince geçmiş sıfırlanır.</p>
-          <label class="field">Hafıza derinliği
-            <select id="memoryDepth">
-              <option value="3">Ekonomik · 3 balon</option>
-              <option value="6">Dengeli · 6 balon</option>
-              <option value="12">Geniş · 12 balon</option>
+          <p id="directionCost" class="note cost" hidden>Claude açıkken yön değişirse sayfa yeniden ve ücretli çevrilebilir.</p>
+          <label class="field"><span>Yazı tipi</span>
+            <select id="overlayFontChoice" aria-describedby="overlayFontHint">
+              <option value="">Otomatik eşleştir</option>
+              <option value="@system">Sistem yazı tipi</option>
+              <optgroup label="Manga yazı tipleri">
+                <option value="Bangers">Bangers (dar ve vurgulu)</option>
+                <option value="Bungee">Bungee (kalın başlık)</option>
+                <option value="Comic Relief">Comic Relief (yuvarlak diyalog)</option>
+                <option value="Kalam">Kalam (eğik el yazısı)</option>
+                <option value="Patrick Hand">Patrick Hand (doğal el yazısı)</option>
+              </optgroup>
+              <option value="custom">Cihazımdaki yazı tipini kullan…</option>
             </select>
           </label>
-          <p class="note" id="memoryNote"></p>
-          <details class="sub-fold" id="memoryView">
-            <summary>Hafızayı görüntüle</summary>
-            <div id="memoryPairs" style="overflow-wrap:anywhere;max-height:160px;overflow:auto"></div>
-          </details>
-          <button class="btn soft block" id="clearChapter">Bölüm hafızasını temizle</button>
-        </div>
-      </details>
-
-      <details class="card fold">
-        <summary><span>İsimler ve terimler</span></summary>
-        <div class="fold-body">
-          <p id="seriesName" class="note info" style="overflow-wrap:anywhere"></p>
-          <label class="field">Bu seriye özel sözlük<textarea id="seriesGlossary" rows="3" placeholder="Jinwoo = Jinwoo&#10;Shadow Monarch = Gölge Hükümdarı"></textarea></label>
-          <p class="note">Her satıra bir isim veya terim yazın. Seriye özel kayıtlar genel sözlüğe göre önceliklidir. Boş kaydederseniz bu serinin sözlüğü silinir. Değişiklik yeni çeviri başlatabilir ve Claude kullanıyorsanız ücret oluşabilir.</p>
-          <button id="saveSeries" class="btn soft block">Seri sözlüğünü kaydet</button>
-          <p id="seriesNote" class="note" role="status"></p>
-          <label class="field">Genel sözlük · kaynak = hedef<textarea id="glossary" rows="4" placeholder="Sung Jinwoo = Sung Jinwoo&#10;Suho = Suho&#10;shadow army = gölge ordusu"></textarea></label>
-          <button id="saveTranslationContext" class="btn soft block">Sözlüğü kaydet</button>
-          <p id="glossaryNote" class="note" role="status"></p>
-        </div>
-      </details>
-
-      <details class="card fold">
-        <summary><span>Gelişmiş</span></summary>
-        <div class="fold-body">
-          <label class="field">Çalışma profili
-            <select id="profile"><option value="balanced">Dengeli</option><option value="fast">Hızlı</option></select>
+          <p id="overlayFontHint" class="note">Otomatik seçim, stil eşleştirme açıkken her balona benzeyen fontu arar.</p>
+          <label id="overlayFontCustom" class="field" hidden>
+            <span>Kurulu yazı tipinin adı</span>
+            <input id="overlayFont" type="text" maxlength="80" placeholder="Örn. Comic Sans MS" autocomplete="off" spellcheck="false" aria-describedby="overlayFontCustomHint" />
+            <small id="overlayFontCustomHint" class="note">Font cihazınızda kurulu değilse sistem fontu kullanılır.</small>
           </label>
-          <details class="sub-fold"><summary>Ollama ayarları</summary>
-            <p class="note">TranslateGemma açıkken konuşma metni yalnızca bu bilgisayardaki Ollama'ya gönderilir. Görsel gönderilmez. Kapalıyken bağlantı kurulmaz.</p>
-            <label class="field">Yerel adres<input id="ollamaEndpoint" type="url" value="http://127.0.0.1:11434" /></label>
-            <button id="testOllama" class="btn soft block">Ollama bağlantısını sına</button><p id="ollamaNote" class="note" aria-live="polite"></p>
-            <p class="note">CORS için OLLAMA_ORIGINS değeri yalnızca aşağıdaki eklenti kökeni olmalı. Ağ bağlamasını 127.0.0.1 üzerinde tutun; joker yıldız kullanmayın.</p><code id="extensionOrigin"></code>
-          </details>
-          <label class="field">Görsel başka alan adındaysa erişim izni<input id="imageOrigin" type="url" placeholder="https://gorsel-sunucusu.example" /></label>
-          <button id="grantImageOrigin" class="btn soft block">Bu görsel alan adına izin ver</button>
-          <p id="imageOriginNote" class="note" aria-live="polite"></p>
-          <div class="diag"><span class="diag-title">Teknik durum</span><div class="status" id="status" aria-live="polite"></div></div>
-          <details class="sub-fold"><summary>Hatalar <span id="errorCount" class="count" hidden></span></summary><ul id="errors"></ul></details>
+          <label class="toggle">
+            <span>Yazı stilini eşleştir<small>Font, kalınlık ve eğim görseldekine yaklaşır</small></span>
+            <input type="checkbox" id="matchTextStyle" class="switch" checked />
+          </label>
+          <label class="toggle">
+            <span>Yazı rengini eşleştir<small>Görseldeki renk ve kontur uygulanır</small></span>
+            <input type="checkbox" id="matchTextColor" class="switch" checked />
+          </label>
         </div>
       </details>
 
-      <div class="footer-actions">
-        <button id="deactivate" class="btn ghost">Bu sayfada kapat</button>
-        <button id="clearCache" class="btn ghost danger">Önbelleği temizle</button>
-        <button id="clearCorrections" class="btn ghost danger">Elle düzeltmeleri sil</button>
-      </div>
-      <p id="correctionNote" class="note" role="status"></p>
+      <details class="section" id="sectionTranslation">
+        <summary><span>Çeviri</span><span class="hint" id="hintTranslation"></span></summary>
+        <div class="body">
+          <label class="field"><span>Çeviri motoru</span>
+            <select id="translationMode" aria-describedby="engineCurrent">
+              <option value="opus">OPUS-MT (önerilen)</option>
+              <option value="chrome">Chrome çevirisi</option>
+              <option value="hybrid">Hibrit (OPUS-MT + TranslateGemma)</option>
+              <option value="ollama">TranslateGemma 4B (deneysel)</option>
+              <option value="claude">Claude (ücretli, kendi API anahtarınızla)</option>
+            </select>
+          </label>
+          <p id="engineCurrent" class="fact" role="status" hidden></p>
+
+          <p id="opusNote" class="note" hidden>Ücretsizdir ve bu bilgisayarda çalışır. Metin dışarı gönderilmez.</p>
+          <p id="hybridNote" class="note" hidden>Önce OPUS-MT sonucu görünür, seçilen replikleri yerel TranslateGemma iyileştirir. Ücretsizdir ve metin bu bilgisayarda kalır. Ollama ve translategemma:4b modeli gerekir.</p>
+          <p id="ollamaIntro" class="note" hidden>Yavaştır ama ücretsizdir. Metin yalnızca bu bilgisayardaki Ollama’ya gider, görsel gönderilmez. Ollama ve translategemma:4b modeli gerekir.</p>
+          <p id="hybridStats" class="note" hidden></p>
+
+          <div id="claudeBox" class="group" hidden>
+            <ul class="facts" id="claudeFacts">
+              <li><strong>Ücretlidir.</strong> Çevrilen her görselin ücreti Anthropic hesabınızdan düşer. Bağlantı sınaması da küçük bir ücret oluşturabilir.</li>
+              <li><strong>Veri gönderir.</strong> Balon yazıları, kırpılmış balon görüntüleri ve sözlükleriniz Anthropic’e gider. Tam sayfa görseli gönderilmez.</li>
+              <li id="memoryFact" hidden><strong>Bölüm hafızası açık.</strong> Önceki balonların İngilizce ve Türkçe metni de gönderilir.</li>
+            </ul>
+            <label class="field"><span>Claude modeli</span>
+              <select id="claudeModel"><option value="claude-haiku-5-5">Haiku 5.5 (hızlı, en ucuz, önerilen)</option><option value="claude-sonnet-5-5">Sonnet 5.5 (daha iyi, ~20 kat pahalı)</option><option value="claude-opus-5-5">Opus 5.5 (en iyi, ~40 kat pahalı)</option></select>
+            </label>
+          </div>
+
+          <label class="toggle" hidden><span>Önce Chrome çevirisini göster<small>TranslateGemma bitince yerine geçer</small></span><input type="checkbox" id="quickPreview" class="switch" /></label>
+          <p id="chromeNote" class="note" role="status">Chrome yerleşik çeviri kontrol ediliyor…</p>
+          <button id="prepareChrome" class="btn" type="button">Chrome çevirisini hazırla</button>
+
+          <div id="gemmaBox" class="group" hidden>
+            <details class="sub"><summary>Ollama bağlantısı</summary>
+              <label class="field"><span>Yerel adres</span><input id="ollamaEndpoint" type="url" value="http://127.0.0.1:11434" spellcheck="false" /></label>
+              <button id="testOllama" class="btn" type="button">Ollama bağlantısını sına</button>
+              <p id="ollamaNote" class="note" role="status"></p>
+              <p class="note">OLLAMA_ORIGINS değeri yalnızca bu eklentinin kökeni olmalı. Yıldız (*) kullanmayın ve Ollama’yı 127.0.0.1 dışına açmayın.</p>
+              <code id="extensionOrigin"></code>
+            </details>
+          </div>
+
+          <button id="applyEngine" class="btn primary" type="button" aria-describedby="claudeFacts" hidden>Bu motora geç</button>
+          <p id="gemmaNote" class="note" role="status"></p>
+
+          <div id="claudeKeyBox" class="group" hidden>
+            <details class="sub" id="claudeKeyFold" open><summary>API anahtarı</summary>
+              <p class="note">Anahtarı console.anthropic.com adresindeki API Keys bölümünden alın. Sınama başarılıysa Claude kullanılmaya başlar.</p>
+              <input id="claudeKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-..." aria-label="API anahtarı" aria-describedby="claudeNote" />
+              <button id="saveClaude" class="btn" type="button">Kaydet ve sına</button>
+              <button id="removeClaude" class="btn quiet danger" type="button">Anahtarı sil</button>
+            </details>
+            <p id="claudeNote" class="note" role="status"></p>
+          </div>
+
+          <label class="toggle"><span>OPUS-MT’ye dönüşe izin ver<small>Motor hata verirse ücretsiz OPUS-MT kullanılır</small></span><input type="checkbox" id="allowOpusFallback" class="switch" /></label>
+
+          <div id="memoryBox" class="group ruled" hidden>
+            <h3>Bölüm hafızası</h3>
+            <label class="toggle"><span>Önceki konuşmaları kullan<small>Açıkken önceki balonların İngilizce ve Türkçe metni de Anthropic’e gönderilir. Ücreti artırabilir.</small></span><input type="checkbox" class="switch" id="chapterMemory"></label>
+            <label class="field"><span>Hafıza derinliği</span>
+              <select id="memoryDepth">
+                <option value="3">Ekonomik, 3 balon</option>
+                <option value="6">Dengeli, 6 balon</option>
+                <option value="12">Geniş, 12 balon</option>
+              </select>
+            </label>
+            <p class="note" id="memoryNote"></p>
+            <details class="sub" id="memoryView">
+              <summary>Hafızayı görüntüle</summary>
+              <div id="memoryPairs" class="pairs" tabindex="0" role="region" aria-label="Hafızadaki konuşmalar"></div>
+            </details>
+            <button class="btn" id="clearChapter" type="button">Bölüm hafızasını temizle</button>
+          </div>
+
+          <div id="claudeUsageBox" class="group ruled" hidden>
+            <h3>Claude harcaması</h3>
+            <p id="claudeUsage" class="note">Henüz ücretli Claude isteği yok.</p>
+            <p class="note">Liste fiyatıyla yaklaşık hesaptır. Kesin tutar Claude Console’daki faturanızdadır.</p>
+            <button id="resetClaudeUsage" class="btn quiet" type="button">Sayacı sıfırla</button>
+          </div>
+        </div>
+      </details>
+
+      <details class="section" id="sectionGlossary">
+        <summary><span>Sözlük</span><span class="hint" id="hintGlossary"></span></summary>
+        <div class="body">
+          <p class="note">Her satıra bir isim veya terim yazın: kaynak = hedef. Kaydedince sayfa yeniden çevrilebilir.</p>
+          <p id="glossaryCost" class="note cost" hidden>Claude açık olduğu için yeniden çeviri ücretlidir.</p>
+          <label class="field"><span>Genel sözlük</span><textarea id="glossary" rows="4" spellcheck="false" placeholder="Sung Jinwoo = Sung Jinwoo&#10;shadow army = gölge ordusu"></textarea></label>
+          <button id="saveTranslationContext" class="btn" type="button">Genel sözlüğü kaydet</button>
+          <p id="glossaryNote" class="note" role="status"></p>
+          <div id="seriesBox" class="group ruled">
+            <h3>Bu seriye özel</h3>
+            <p id="seriesName" class="note wrap"></p>
+            <label class="field"><span>Seri sözlüğü</span><textarea id="seriesGlossary" rows="3" spellcheck="false" placeholder="Shadow Monarch = Gölge Hükümdarı"></textarea></label>
+            <p class="note">Genel sözlükten önceliklidir. Boş kaydederseniz silinir.</p>
+            <button id="saveSeries" class="btn" type="button">Seri sözlüğünü kaydet</button>
+            <p id="seriesNote" class="note" role="status"></p>
+          </div>
+        </div>
+      </details>
+
+      <details class="section" id="sectionAdvanced">
+        <summary><span>Gelişmiş</span><span class="hint bad" id="errorCount" hidden></span></summary>
+        <div class="body">
+          <label class="field"><span>Çalışma profili</span>
+            <select id="profile"><option value="balanced">Dengeli</option><option value="fast">Hızlı (aynı anda daha çok görsel)</option></select>
+          </label>
+          <label class="field"><span>Görsel sunucusuna izin</span><input id="imageOrigin" type="url" spellcheck="false" placeholder="https://gorsel-sunucusu.example" aria-describedby="imageOriginNote" /></label>
+          <button id="grantImageOrigin" class="btn" type="button">Bu adrese izin ver</button>
+          <p id="imageOriginNote" class="note" role="status">Görseller başka bir adresten geliyor ve okunamıyorsa kullanın.</p>
+          <div id="diagnostics" class="group ruled">
+            <h3>Teknik durum</h3>
+            <div id="status" class="status"></div>
+            <ul id="errors" class="errors" aria-label="Son hatalar" tabindex="0" hidden></ul>
+          </div>
+          <div id="cleanup" class="group ruled">
+            <h3>Kalıcı temizlik</h3>
+            <button id="clearCache" class="btn quiet danger" type="button">Önbelleği temizle</button>
+            <button id="clearCorrections" class="btn quiet danger" type="button">Elle düzeltmeleri sil</button>
+            <p id="correctionNote" class="note" role="status"></p>
+          </div>
+        </div>
+      </details>
+      <p id="settingsNote" class="alert float" role="alert" hidden></p>
     </main>
+    <button id="deactivate" class="btn quiet leave" type="button" hidden>Bu sayfada kapat</button>
   </body>
 </html>
