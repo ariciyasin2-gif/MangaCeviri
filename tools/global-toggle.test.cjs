@@ -5,6 +5,9 @@ const fs = require('node:fs/promises');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
+const { guard, closeServer } = require('./test-guard.cjs');
+
+const watch = guard('test:toggle', 6);
 
 const ENABLED = 'mangaflow.enabled';
 const SETTINGS = 'mangaflow.settings';
@@ -169,7 +172,7 @@ async function main() {
       assert.equal(await outside.locator('#mangaflow-root').count(),0);
       await outside.close();
       console.log('PASS Aynı sunucunun izin verilmeyen portunda çeviri başlamaz.');
-    } finally { await new Promise(resolve=>secondSite.close(resolve)); }
+    } finally { await closeServer(secondSite); }
     const openTab = async pathname => {
       const tab = await browser.newPage();
       await tab.goto(site + pathname);
@@ -511,11 +514,14 @@ async function main() {
     await waitDone(10);
     assert.equal((await calls()).at(-1).previous_dialogue.length,1);
     console.log('PASS Derinlik ve açma/kapatma sonraki Claude isteğine yansır. Eski iş yeniden ücretlenmez veya önceki bölümü geri getirmez.');
+  } catch (error) {
+    watch.failed(error);
+    process.exitCode = 1;
   } finally {
     try {
       await browser?.close();
     } finally {
-      if (server) await new Promise(resolve => server.close(resolve));
+      if (server) await closeServer(server);
       // Only the temporary fixture created by this run may be removed.
       const temp = await fs.realpath(os.tmpdir()), resolved = await fs.realpath(work);
       if (path.dirname(resolved) === temp && path.basename(resolved).startsWith('mangaflow-global-toggle-')) {

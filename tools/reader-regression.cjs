@@ -5,6 +5,9 @@ const fs = require('node:fs/promises');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
+const { guard, closeServer } = require('./test-guard.cjs');
+
+const watch = guard('test:reader', 6);
 
 const ENABLED = 'mangaflow.enabled';
 const LOCAL_SITE = 'http://127.0.0.1/*';
@@ -384,11 +387,14 @@ async function main() {
     await first.waitForFunction(()=>document.querySelectorAll('#mangaflow-root > div').length===2,null,{timeout:9000});
     assert.equal(await calls(),before);
     console.log('PASS İki sekmede Claude → OPUS geçişi ve sonrasında sıfır Claude isteği.');
+  } catch (error) {
+    watch.failed(error);
+    process.exitCode = 1;
   } finally {
     try {
       await browser?.close();
     } finally {
-      if (server) await new Promise(resolve => server.close(resolve));
+      if (server) await closeServer(server);
       // Only the temporary fixture created by this run may be removed.
       const temp = await fs.realpath(os.tmpdir()), resolved = await fs.realpath(work);
       if (path.dirname(resolved) === temp && path.basename(resolved).startsWith('mangaflow-global-toggle-')) {
