@@ -2,8 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import '../translation-contract.js';
 import '../chapter-memory.js';
+import {indexedDB} from 'fake-indexeddb';
+import '../content-store.js';
 import {ClaudeClient,engineFor} from '../claude-client.js';
 
+const {Cache,Corrections} = globalThis.MangaFlowStore;
 const C = globalThis.MangaFlowTranslation;
 const {scope,merge,ChapterMemory} = globalThis.MangaFlowMemory;
 const chapter = suffix => scope('https://reader.example/comics/solo-leveling-ab39' + suffix);
@@ -101,4 +104,35 @@ test('Adres değişmeden eklenen yeni bölüm görseli yeni bölüme geçer, yuk
   assert.equal(joinsNewChapter(rect(100,0,0),false),false,'gizlenmiş önceki bölüm');
   assert.equal(joinsNewChapter(rect(100),true),false,'çevrilmiş görsel yeniden damgalanmaz');
   assert.equal(joinsNewChapter(null,false),false);
+});
+test('Okuma yönü balon sırasını değiştirse de düzeltme doğru balonda kalır, eski kayıtlar okunur',async()=>{
+  const db={}, storage={get:async keys=>Object.fromEntries(keys.filter(k=>k in db).map(k=>[k,db[k]])),set:async rows=>Object.assign(db,rows)};
+  const c=new Corrections(storage,'site');
+  const left={text:'What?',box:{x:.1,y:.1,w:.2,h:.1}}, right={text:'What?',box:{x:.7,y:.1,w:.2,h:.1}}, other={text:'Go!',box:{x:.1,y:.5,w:.2,h:.1}};
+  const ltr=[{...left,id:'img-0'},{...right,id:'img-1'},{...other,id:'img-2'}];
+  // Görsel yeniden okununca sağdan sola sırada numaralar yer değiştirir.
+  const rtl=[{...right,id:'img-0'},{...left,id:'img-1'},{...other,id:'img-2'}];
+  await c.write(ltr[0],'Soldaki');
+  assert.deepEqual([...(await c.load(ltr))],[['img-0','Soldaki']]);
+  assert.deepEqual([...(await c.load(rtl))],[['img-1','Soldaki']]);
+  await c.write(rtl[0],'Sağdaki');
+  assert.deepEqual([...(await c.load(ltr))],[['img-0','Soldaki'],['img-1','Sağdaki']]);
+  db['mangaflow.edits.site.img-2']={text:'Go!',value:'Eski sürüm kaydı'};
+  assert.equal((await c.load(ltr)).get('img-2'),'Eski sürüm kaydı');
+  await c.write(ltr[2],'Yeni');
+  assert.equal((await c.load(ltr)).get('img-2'),'Yeni');
+  // OCR güncellenince kutu biraz kayar; düzeltme kaybolmaz.
+  const moved={...ltr[2],box:{x:.104,y:.507,w:.196,h:.098}};
+  assert.equal((await c.load([moved])).get('img-2'),'Yeni');
+});
+test('Yazı tipi ayarı değişince eşleştirilmiş OCR kaydı silinmez',async()=>{
+  const cache=new Cache(crypto.randomUUID(),indexedDB);
+  await cache.put('ocr','a',['auto'],'v1');
+  assert.deepEqual(await cache.get('ocr','a','v1-fixed'),['auto']);
+  assert.deepEqual(await cache.get('ocr','a','v1'),['auto']);
+  // Sabit yazı tipiyle okunan kayıtta eşleştirme yoktur; otomatik seçim için yeniden okunur.
+  await cache.put('ocr','b',['fixed'],'v1-fixed');
+  assert.equal(await cache.get('ocr','b','v1'),undefined);
+  assert.equal(await cache.get('ocr','a','v2-fixed'),undefined);
+  await cache.close();
 });

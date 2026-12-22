@@ -25,17 +25,33 @@ function makeImage(pathname) {
   return canvas.toBuffer('image/png');
 }
 
+// Aynı adres ve boyutta önce yazısız yer tutucu, sonra gerçek sayfa veren okuyucu.
+function makePlaceholder() {
+  const canvas = createCanvas(800, 600), draw = canvas.getContext('2d');
+  draw.fillStyle = '#dddddd';
+  draw.fillRect(0, 0, 800, 600);
+  return canvas.toBuffer('image/png');
+}
+// Sınama sunucusunun değiştirilebilir davranışı: yer tutucu açık mı, görseller başka kökene açık mı.
+const siteState = {placeholder: false, cors: false};
+
 // Replace only the offscreen model handlers in the temporary extension. The test
 // exercises the real popup, service worker, tab scripts, storage and overlays.
 const fakeOffscreen = `
 const pendingImage='not-a-real-image';
+const placeholder='data:image/png;base64,${makePlaceholder().toString('base64')}';
+const upper='data:image/png;base64,${makeImage('/upper.png').toString('base64')}', lower='data:image/png;base64,${makeImage('/lower.png').toString('base64')}';
+const twoBalloons=new Set(${JSON.stringify(['off','on'].map(memory=>'data:image/png;base64,'+makeImage('/comics/partial-'+memory+'/chapter/1.png').toString('base64')))});
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (message.target !== 'engine') return false;
   const contract = globalThis.MangaFlowTranslation;
   if (message.op === 'ocr') {
     if (message.data === pendingImage) return false;
-    reply({ok: true, result: {width: 800, height: 600, lines: [
-      {text: 'HELLO, MY FRIEND!', confidence: 98, box: {x: 80, y: 80, w: 340, h: 44}}
+    reply({ok: true, result: {width: 800, height: 600, lines: message.data === placeholder ? [] :
+      message.data === upper ? [{text: 'WE ARE GOING TO THE', confidence: 98, box: {x: 200, y: 550, w: 340, h: 44}}] :
+      message.data === lower ? [{text: 'OLD CASTLE TOGETHER.', confidence: 98, box: {x: 200, y: 4, w: 340, h: 44}}] : [
+      {text: 'HELLO, MY FRIEND!', confidence: 98, box: {x: 80, y: 80, w: 340, h: 44}},
+      ...(twoBalloons.has(message.data) ? [{text: 'WAIT FOR ME!', confidence: 98, box: {x: 80, y: 400, w: 340, h: 44}}] : [])
     ]}});
     return false;
   }
@@ -66,7 +82,16 @@ async function prepareExtension(directory) {
   await fs.writeFile(worker,workerCode.replace('new ClaudeClient(undefined,',`new ClaudeClient(async (_,opts)=>{
     const body=JSON.parse(opts.body), input=JSON.parse(body.messages[0].content[0].text);
     (globalThis.fixtureCalls??=[]).push(input);
-    const translations=input.balloons.map(b=>({id:b.id,text:'Merhaba dostum!'}));
+    if(globalThis.fixtureHold){
+      globalThis.fixtureHold=false;
+      await new Promise((resolve,reject)=>{
+        const abort=()=>{globalThis.fixtureAborted=true;delete globalThis.fixtureRelease;reject(opts.signal.reason);};
+        opts.signal.addEventListener('abort',abort,{once:true});
+        globalThis.fixtureRelease=()=>{opts.signal.removeEventListener('abort',abort);delete globalThis.fixtureRelease;resolve();};
+      });
+    }
+    if(globalThis.fixtureFail||(globalThis.fixtureFailJoined&&input.balloons[0].id==='joined'))return Response.json({type:'error',error:{type:'api_error',message:'fixture failure'}},{status:500});
+    const translations=input.balloons.slice(globalThis.fixtureOmitFirst?1:0).map(b=>({id:b.id,text:'Merhaba dostum!'}));
     return Response.json({content:[{type:'text',text:JSON.stringify({translations})}]});
   },`));
   manifest.content_scripts = [];
@@ -79,7 +104,9 @@ async function startSite() {
     const url = new URL(request.url, 'http://127.0.0.1');
     if (url.pathname.endsWith('.png')) {
       response.setHeader('Content-Type', 'image/png');
-      response.end(makeImage(url.pathname));
+      response.setHeader('Cache-Control', 'no-store');
+      if (siteState.cors) response.setHeader('Access-Control-Allow-Origin', '*');
+      response.end(url.pathname === '/late.png' && siteState.placeholder ? makePlaceholder() : makeImage(url.pathname));
       return;
     }
     response.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -277,6 +304,308 @@ async function checkOverlayLayout(browser) {
   });
   assert.deepEqual(hits, ['top', 'overlay'], 'Katman kaydırma kabının dışına taştı');
   await page.close();
+
+  // Önceki sayfanın yazıları, yerine gelen sayfanın üstünde kalmaz.
+  const box = 'display:block;width:600px;height:600px';
+  const ghost = (page, change) => page.evaluate(async change => {
+    const img = await place('#a', 600, 600, [[.3, .1, .3, .1, 'Merhaba']]);
+    (0, eval)(change);
+    await new Promise(resolve => setTimeout(resolve, 700));
+    const d = R.layers.get(img).spans[0], r = d.getBoundingClientRect();
+    return d.checkVisibility() && r.width > 0 && r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight;
+  }, change);
+  for (const [name, body, change] of [
+    ['display:none ile değişen sayfa', `<img id=a style="${box}"><img id=b style="${box};display:none">`,
+      'a.style.display = "none"; b.style.display = "block"'],
+    ['visibility ile değişen sayfa', `<img id=a style="${box}">`, 'a.style.visibility = "hidden"'],
+    ['Yana kayan sayfa', `<div id=t style="display:flex;width:1200px;transition:transform 200ms"><img id=a style="${box}"><img id=b style="${box}"></div>`,
+      't.style.transform = "translateX(-1200px)"'],
+    ['Üstte büyüyen içerik', `<div id=t></div><img id=a style="${box}"><div style="height:3000px"></div>`, 't.style.height = "900px"']
+  ]) {
+    page = await open(body);
+    assert.equal(await ghost(page, change), false, name + ': eski yazı ekranda kaldı');
+    await page.close();
+  }
+
+  page = await open('<div id=slide><img id=p style="display:block;width:400px;height:300px"></div>');
+  await page.evaluate(() => place('#p', 400, 300, [[.45, .45, .1, .1, 'Evet']]));
+  await page.evaluate(() => { document.querySelector('#slide').style.transform = 'translateX(50px)'; });
+  await aligned(page, 'Geçişsiz kaydırma', '#p', 'r => [r.left + 200, r.top + 150]');
+  await page.close();
+
+  page = await open('<div id=reader><img id=p style="display:block;width:400px;height:300px"></div><button id=full onclick="reader.requestFullscreen()">Tam ekran</button>');
+  await page.evaluate(() => place('#p', 400, 300, [[.4, .4, .2, .2, 'Evet']]));
+  const onTop = () => page.waitForFunction(() => {
+    const r = R.layers.get(document.querySelector('#p')).spans[0].getBoundingClientRect();
+    return !!document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('#mangaflow-root');
+  }, null, {timeout: 3000}).catch(() => { throw Error('Tam ekranda çeviri görünmüyor'); });
+  await page.click('#full');
+  await page.waitForFunction(() => !!document.fullscreenElement);
+  await onTop();
+  await aligned(page, 'Tam ekran', '#p', 'r => [r.left + 200, r.top + 150]');
+  await page.evaluate(() => document.exitFullscreen());
+  await page.waitForFunction(() => document.querySelector('#mangaflow-root').parentNode === document.documentElement);
+  await aligned(page, 'Tam ekrandan çıkış', '#p', 'r => [r.left + 200, r.top + 150]');
+  await page.close();
+
+  page = await open('<img id=p style="display:block;width:600px;height:600px">');
+  await page.emulateMedia({reducedMotion: 'reduce'});
+  const editing = await page.evaluate(async () => {
+    const img = await place('#p', 600, 600, [[.3, .1, .3, .1, 'Merhaba']]), rows = tr => [{id: '#p0', box: {x: .3, y: .1, w: .3, h: .1}, text: 'HEY', tr, issue: 'sayı', bg: '#ffffff', confidence: 99}];
+    R.render(img, rows('Şüpheli'));
+    const d = R.layers.get(img).spans[0], out = {transition: d.style.transition, title: d.title, dots: d.childElementCount};
+    d.dispatchEvent(new MouseEvent('dblclick', {bubbles: true}));
+    d.firstChild.textContent = 'Elle';
+    d.firstChild.blur();
+    out.edited = [d.childElementCount, d.title];
+    // Düzenleme sürerken yeni çeviri gelir ve görsel kaldırılır: hata oluşmaz, sahipsiz kutu kalmaz.
+    d.dispatchEvent(new MouseEvent('dblclick', {bubbles: true}));
+    R.render(img, rows('Yeni'));
+    R.remove(img);
+    return {...out, left: R.host.childElementCount, layers: R.layers.size};
+  });
+  assert.deepEqual(editing, {transition: 'none', title: 'HEY (çift tıklayarak düzelt)\nÇeviriyi kontrol edin: sayı', dots: 2, edited: [1, 'HEY (çift tıklayarak düzelt)'], left: 0, layers: 0});
+  await page.close();
+}
+
+// Claude modunda ücretli istek: başarısız, yarım ya da sonucu bilinmeyen istek yalnızca elle yeniden gönderilir.
+async function checkPaidRequests({browser,worker,site}) {
+  const calls=()=>worker.evaluate(()=>globalThis.fixtureCalls?.length||0);
+  const fixture=values=>worker.evaluate(values=>void Object.assign(globalThis,values),values);
+  const setSettings=patch=>worker.evaluate(async patch=>{
+    const key='mangaflow.settings',saved=(await chrome.storage.local.get(key))[key];
+    await chrome.storage.local.set({[key]:{...saved,...patch}});
+  },patch);
+  const until=async(message,check)=>{
+    for(let i=0;i<120;i++){if(await check())return;await new Promise(resolve=>setTimeout(resolve,100));}
+    throw Error(message);
+  };
+  // Kuyruk 1,5 saniyede bir beslenir; istek tekrarlanacaksa bu sürede görünür.
+  const expectQuiet=async(page,before,message)=>{await page.waitForTimeout(3600);assert.equal(await calls(),before,message);};
+  const open=async pathname=>{
+    const page=await browser.newPage();
+    await page.goto(site+pathname);
+    const id=await worker.evaluate(async url=>(await chrome.tabs.query({})).find(tab=>tab.url===url).id,page.url());
+    const send=message=>worker.evaluate(({id,message})=>chrome.tabs.sendMessage(id,message),{id,message});
+    const status=async()=>{try{return (await send({type:'getStatus'})).status;}catch{return {};}};
+    // Sayfa yenilenmeden bölüm değiştiren okuyucu: önce adres, sonra görsel değişir.
+    const go=pathname=>page.evaluate(pathname=>{
+      history.pushState({},'',pathname);
+      document.querySelectorAll('img').forEach(img=>img.remove());
+      const img=new Image(800,600);
+      img.src=pathname+'.png';
+      document.body.append(img);
+    },pathname);
+    return {page,send,status,go};
+  };
+
+  for (const chapterMemory of [false,true]) {
+    const memory=chapterMemory?'on':'off';
+    await setSettings({translationMode:'claude',autoTranslate:true,chapterMemory});
+    for (const [kind,flag] of [['fail','fixtureFail'],['partial','fixtureOmitFirst']]) {
+      const series='/comics/'+kind+'-'+memory;
+      await fixture({[flag]:true});
+      let before=await calls();
+      const {page,send,status,go}=await open(series+'/chapter/1');
+      await until(kind+': ilk istek sonuçlanmadı',async()=>{const s=await status();return s.failed===1||s.partial===1;});
+      assert.equal(await calls(),before+1);
+      await fixture({[flag]:false});
+      await go(series+'/chapter/2');
+      await until(kind+': sonraki bölüm çevrilmedi',async()=>(await status()).done===1);
+      assert.equal(await calls(),before+2);
+      await go(series+'/chapter/1');
+      await until('Önceki bölüme dönülmedi',async()=>(await status()).total===1);
+      before+=2;
+      await expectQuiet(page,before,`Bölüme dönünce ücretli istek kendiliğinden yeniden gönderildi (${kind}, bölüm hafızası ${memory}).`);
+      await send({type:'translateNow'});
+      await until(kind+': elle yeniden deneme çalışmadı',async()=>(await status()).done===1);
+      assert.equal(await calls(),before+1);
+      await page.close();
+    }
+  }
+  console.log('PASS Başarısız ya da yarım Claude sayfası bölüm değiştirip dönünce yeniden gönderilmez, elle çeviri gönderir.');
+
+  await setSettings({chapterMemory:false,allowOpusFallback:false});
+  {
+    // İstek sürerken ayar değişir: sunucu işlemiş olabilir, istek kendiliğinden ikinci kez gitmemeli.
+    await fixture({fixtureHold:true,fixtureAborted:false});
+    const before=await calls();
+    const {page,send,status}=await open('/comics/inflight/chapter/1');
+    await until('İstek başlamadı',()=>worker.evaluate(()=>!!globalThis.fixtureRelease));
+    await setSettings({allowOpusFallback:true});
+    await until('Ayar sayfaya ulaşmadı',async()=>(await status()).settings?.allowOpusFallback===true);
+    await expectQuiet(page,before+1,'Süren istek, OPUS izni değişince yeniden gönderildi.');
+    await setSettings({readingDirection:'rtl'});
+    await until('Ayar sayfaya ulaşmadı',async()=>(await status()).settings?.readingDirection==='rtl');
+    await expectQuiet(page,before+1,'Süren istek, okuma yönü değişince yeniden gönderildi.');
+    assert.equal(await worker.evaluate(()=>!!globalThis.fixtureAborted),false,'Süren ücretli istek boşuna iptal edildi.');
+    await worker.evaluate(()=>globalThis.fixtureRelease());
+    await until('Süren isteğin sonucu gösterilmedi',async()=>(await status()).done===1);
+    assert.equal((await status()).lastEngine,'claude');
+    assert.equal(await calls(),before+1);
+    await setSettings({allowOpusFallback:false,readingDirection:'ltr'});
+    await page.close();
+    console.log('PASS Süren Claude isteği, isteği etkilemeyen ayar değişince ne iptal edilir ne yeniden gönderilir.');
+  }
+  {
+    // Motor değişince iptal edilen isteğin sonucu bilinmez: Claude'a dönünce yalnızca elle gider.
+    await fixture({fixtureHold:true,fixtureAborted:false});
+    const before=await calls();
+    const {page,send,status}=await open('/comics/lost/chapter/1');
+    await until('İstek başlamadı',()=>worker.evaluate(()=>!!globalThis.fixtureRelease));
+    await setSettings({translationMode:'opus'});
+    await until('OPUS çevirmedi',async()=>(await status()).lastEngine==='opus'&&(await status()).done===1);
+    await setSettings({translationMode:'claude'});
+    await until('Claude moduna dönülmedi',async()=>(await status()).settings?.translationMode==='claude');
+    await expectQuiet(page,before+1,'Sonucu kaybolan istek Claude moduna dönünce yeniden gönderildi.');
+    assert.ok((await status()).warnings.some(w=>/Geçerli sayfayı çevir/.test(w)));
+    await send({type:'translateNow'});
+    await until('Elle yeniden deneme çalışmadı',async()=>(await status()).done===1);
+    assert.equal(await calls(),before+2);
+    await page.close();
+    console.log('PASS Sonucu bilinmeyen Claude isteği yalnızca elle yeniden gönderilir.');
+  }
+  {
+    // Seri sözlüğü olan seriden başka seriye geçip dönmek de engeli kaldırmamalı.
+    await fixture({fixtureFail:true});
+    const {page,send,status,go}=await open('/comics/glossary/chapter/1');
+    await until('İlk istek sonuçlanmadı',async()=>(await status()).failed===1);
+    const {series}=await status();
+    assert.ok((await send({type:'saveSeries',key:series.key,glossary:{Friend:'Dost'}})).ok);
+    await until('Sözlüklü istek sonuçlanmadı',async()=>(await status()).failed===1&&(await status()).running===0);
+    await page.waitForTimeout(2000);
+    await fixture({fixtureFail:false});
+    await go('/comics/plain/chapter/1');
+    await until('Öteki seri çevrilmedi',async()=>(await status()).done===1);
+    const before=await calls();
+    // Öteki bölümde verilen elle çeviri komutu, eski bölümün sayfasını yeniden göndermemeli.
+    await send({type:'translateNow'});
+    await go('/comics/glossary/chapter/1');
+    await until('Seriye dönülmedi',async()=>(await status()).total===1&&(await status()).series.glossary.Friend==='Dost');
+    await expectQuiet(page,before,'Başka seriden dönünce başarısız istek yeniden gönderildi.');
+    await page.close();
+    console.log('PASS Seri değişimi ve başka bölümdeki elle çeviri, başarısız Claude sayfasını yeniden göndermez.');
+  }
+  {
+    // Süren istek sırasında bölüm değişir: istek iptal edilmez, sonucu bölüme dönünce ücretsiz gösterilir.
+    await setSettings({chapterMemory:true});
+    await fixture({fixtureHold:true,fixtureAborted:false});
+    const before=await calls();
+    const {page,status,go}=await open('/comics/leave/chapter/1');
+    await until('İstek başlamadı',()=>worker.evaluate(()=>!!globalThis.fixtureRelease));
+    await go('/comics/leave/chapter/2');
+    await until('Sonraki bölüm çevrilmedi',async()=>(await status()).done===1);
+    assert.equal(await calls(),before+2);
+    assert.equal(await worker.evaluate(()=>!!globalThis.fixtureAborted),false,'Bölüm değişince süren ücretli istek iptal edildi.');
+    await worker.evaluate(()=>globalThis.fixtureRelease());
+    await until('Süren istek bitmedi',async()=>(await status()).running===0);
+    await go('/comics/leave/chapter/1');
+    await until('Dönülen bölüm gösterilmedi',async()=>(await status()).done===1);
+    await expectQuiet(page,before+2,'Bölüm değişirken süren istek yeniden gönderildi.');
+    await page.close();
+    await setSettings({chapterMemory:false});
+    console.log('PASS Bölüm değişirken süren Claude isteğinin sonucu dönünce ücretsiz gösterilir.');
+  }
+  {
+    // OPUS izniyle tamamlanan sayfa da başarısız bir Claude isteğidir; geri dönünce yeniden ücretlenmez.
+    await setSettings({allowOpusFallback:true});
+    await fixture({fixtureFail:true});
+    const {page,status,go}=await open('/comics/fallback/chapter/1');
+    await until('OPUS devralmadı',async()=>(await status()).done===1);
+    await fixture({fixtureFail:false});
+    await go('/comics/fallback/chapter/2');
+    await until('Sonraki bölüm çevrilmedi',async()=>(await status()).done===1&&(await status()).lastEngine==='claude');
+    const before=await calls();
+    await go('/comics/fallback/chapter/1');
+    await until('Dönülen bölüm gösterilmedi',async()=>(await status()).done===1);
+    await expectQuiet(page,before,'OPUS ile tamamlanan sayfa Claude\'a yeniden gönderildi.');
+    await page.close();
+    await setSettings({allowOpusFallback:false});
+    console.log('PASS OPUS izniyle tamamlanan sayfa geri dönünce Claude\'a yeniden gönderilmez.');
+  }
+  {
+    // Sayfa sınırında bölünen cümle: başarısız birleştirme, görsel yeniden eklenince yeniden ücretlenmez.
+    await fixture({fixtureFailJoined:true});
+    let before=await calls();
+    const {page,send,status}=await open('/upper');
+    const add=()=>page.evaluate(()=>{const img=new Image(800,600);img.src='/lower.png';img.style.display='block';document.querySelector('img').style.display='block';document.body.append(img);});
+    await add();
+    await until('Birleştirme denenmedi',async()=>(await status()).warnings?.some(w=>/cümle birleştirilemedi/.test(w)));
+    assert.equal(await calls(),before+3);
+    await fixture({fixtureFailJoined:false});
+    await page.evaluate(()=>document.querySelectorAll('img')[1].remove());
+    await until('Görsel kaldırılmadı',async()=>(await status()).total===1);
+    await add();
+    await until('Görsel geri gelmedi',async()=>(await status()).done===2);
+    await expectQuiet(page,before+3,'Başarısız birleştirme isteği kendiliğinden yeniden gönderildi.');
+    before=await calls();
+    await send({type:'translateNow'});
+    await until('Birleştirme elle yeniden denenmedi',async()=>await calls()===before+1);
+    await page.close();
+    console.log('PASS Başarısız sayfa sınırı birleştirmesi yalnızca elle yeniden gönderilir.');
+  }
+  {
+    // Görsel sunucusu izni: yalnızca izin hatası veren görseller yeniden denenir.
+    await fixture({fixtureFail:true});
+    const {page,send,status}=await open('/comics/origins/chapter/1');
+    await until('İlk istek sonuçlanmadı',async()=>(await status()).failed===1);
+    await fixture({fixtureFail:false});
+    const cdn=site.replace('127.0.0.1','localhost');
+    await page.evaluate(src=>{const img=new Image(800,600);img.src=src;document.body.prepend(img);},cdn+'/cdn.png');
+    await until('İzin hatası oluşmadı',async()=>(await status()).errors?.some(e=>e.message.includes('erişim izni gerekli: '+cdn)));
+    const before=await calls();
+    siteState.cors=true;
+    const reply=await send({type:'mt:retry-image-origins',origins:[cdn]});
+    assert.equal(reply?.ok,true,'mt:retry-image-origins yanıtlanmadı');
+    assert.ok(!reply.status.errors.some(e=>e.message.includes('erişim izni gerekli')));
+    await until('İzin verilen görsel çevrilmedi',async()=>(await status()).done===1);
+    await expectQuiet(page,before+1,'Görsel izni, başarısız Claude sayfasını yeniden gönderdi.');
+    assert.equal((await status()).failed,1);
+    assert.equal((await send({type:'mt:retry-image-origins',origins:'x'})).ok,false);
+    siteState.cors=false;
+    await page.close();
+    console.log('PASS Görsel sunucusu izni yalnızca o sunucunun görsellerini yeniden dener.');
+  }
+  {
+    // Önbellek okunamıyorsa kayıtlı çeviri olabilir: ücretli istek kendiliğinden gönderilmez.
+    await worker.evaluate(()=>{
+      const proto=globalThis.MangaFlowStore.Cache.prototype,get=proto.get;
+      proto.get=function(store,...rest){if(store==='tr'&&globalThis.fixtureCacheDown)throw Error('fixture cache down');return get.call(this,store,...rest);};
+    });
+    await fixture({fixtureCacheDown:true});
+    let before=await calls();
+    const {page,send,status}=await open('/comics/cache/chapter/1');
+    await until('Önbellek uyarısı görünmedi',async()=>(await status()).warnings?.some(w=>/[Öö]nbelle/.test(w)));
+    await expectQuiet(page,before,'Önbellek okunamazken ücretli istek gönderildi.');
+    await send({type:'translateNow'});
+    await until('Önbellek bozukken elle çeviri çalışmadı',async()=>(await status()).done===1);
+    assert.equal(await calls(),before+1);
+    await page.close();
+    before=await calls();
+    const healed=await open('/comics/cache-heals/chapter/1');
+    await until('Önbellek uyarısı görünmedi',async()=>(await healed.status()).warnings?.some(w=>/[Öö]nbelle/.test(w)));
+    await fixture({fixtureCacheDown:false});
+    await until('Önbellek düzelince sayfa çevrilmedi',async()=>(await healed.status()).done===1);
+    assert.equal(await calls(),before+1);
+    await healed.page.close();
+    await fixture({fixtureCacheDown:true});
+    await setSettings({translationMode:'opus'});
+    const local=await open('/comics/cache-local/chapter/1');
+    await until('Önbellek bozukken yerel çeviri durdu',async()=>(await local.status()).done===1);
+    await local.page.close();
+    await fixture({fixtureCacheDown:false});
+    console.log('PASS Önbellek okunamazsa Claude isteği kendiliğinden gitmez, yerel motor çalışmayı sürdürür.');
+  }
+  {
+    siteState.placeholder=true;
+    const {page,status}=await open('/late');
+    await until('Yazısız görsel bildirilmedi',async()=>(await status()).failed===1);
+    siteState.placeholder=false;
+    await page.evaluate(async()=>{const img=document.querySelector('img');await fetch(img.src,{cache:'reload'});img.src=img.src;});
+    await until('İçeriği değişen görsel yeniden okunmadı',async()=>(await status()).done===1);
+    await page.close();
+    console.log('PASS Aynı adreste yer tutucunun yerine gelen gerçek sayfa çevrilir.');
+  }
 }
 
 async function main() {
@@ -364,6 +693,31 @@ async function main() {
     await first.reload();
     await expectTranslation(first);
     console.log('PASS Elle düzeltme yenilemede korundu ve siteye özel silinebildi.');
+    // Tembel yükleyici yalnızca <source> adresini değiştirir: küçük yer tutucunun yerine gelen sayfa çevrilir.
+    await first.evaluate(async()=>{
+      document.body.insertAdjacentHTML('beforeend','<picture><source><img id=lazy src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></picture>');
+      const lazy=document.querySelector('#lazy');
+      await new Promise(resolve=>setTimeout(resolve,300));
+      lazy.previousElementSibling.srcset='/lazy-source.png';
+      lazy.scrollIntoView();
+    });
+    await first.waitForFunction(()=>document.querySelectorAll('#mangaflow-root > div').length===2,null,{timeout:9000})
+      .catch(()=>{throw Error('<source> ile gelen sayfa çevrilmedi');});
+    await first.evaluate(()=>document.querySelector('picture').remove());
+    await first.waitForFunction(()=>document.querySelectorAll('#mangaflow-root > div').length===1);
+    // Tuş basılıyken özgün sayfa görünür; yazı alanında tuş siteye aittir.
+    await first.bringToFront();
+    const shown=()=>first.evaluate(()=>getComputedStyle(document.querySelector('#mangaflow-root')).display!=='none');
+    await first.keyboard.down('Backquote');
+    assert.equal(await shown(),false,'Basılı tutulan tuş çevirileri gizlemedi');
+    await first.keyboard.up('Backquote');
+    assert.equal(await shown(),true);
+    await first.evaluate(()=>{const input=document.createElement('input');input.id='search';document.body.append(input);input.focus();});
+    await first.keyboard.down('Backquote');
+    assert.equal(await shown(),true,'Yazı alanında tuş çevirileri gizledi');
+    await first.keyboard.up('Backquote');
+    await first.evaluate(()=>document.querySelector('#search').remove());
+    console.log('PASS <source> ile gelen sayfa çevrilir; basılı tutulan tuş özgün sayfayı gösterir.');
     const set=translationMode=>worker.evaluate(translationMode=>chrome.storage.local.set({
       'mangaflow.settings':{translationMode,autoTranslate:true},'mangaflow.claudeKey':'fixture'
     }),translationMode);
@@ -387,6 +741,8 @@ async function main() {
     await first.waitForFunction(()=>document.querySelectorAll('#mangaflow-root > div').length===2,null,{timeout:9000});
     assert.equal(await calls(),before);
     console.log('PASS İki sekmede Claude → OPUS geçişi ve sonrasında sıfır Claude isteği.');
+    await Promise.all([first.close(),second.close()]);
+    await checkPaidRequests({browser,worker,site});
   } catch (error) {
     watch.failed(error);
     process.exitCode = 1;

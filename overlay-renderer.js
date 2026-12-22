@@ -38,16 +38,29 @@
   const withSplits = (text, split) => text.split("\n").map(p => units(p).map(u => split.has(u) ? hyphenate(u) : u).join(" ")).join("\n");
   // Metin gerçek yazı tipiyle ölçülür (karakter sayısı tahmini kalın harflerde taşıyor, "efendim..!" gibi kelimeler bölünüyordu).
   // Kutudaki harf aralığı da eklenir; eksik ölçülen satır tarayıcıda alt satıra kayıp kutunun dışında kalıyordu.
-  let measureCtx;
+  // Aynı kelimeler boyut denemelerinde, aşamalı gösterimde ve pencere boyutlanırken tekrar ölçülür; genişlikleri saklanır.
+  let measureCtx, activeFont, widthCount = 0;
+  const widths = new Map();
   function measurer(size, { weight, italic }, fontFamily) {
     if (measureCtx === undefined) {
       try { measureCtx = (typeof OffscreenCanvas !== "undefined" ? new OffscreenCanvas(1, 1) : document.createElement("canvas")).getContext("2d") || null; }
       catch { measureCtx = null; }
     }
     if (!measureCtx) return null;
-    const ctx = measureCtx;
-    ctx.font = `${italic ? 'italic' : 'normal'} ${weight} ${size}px ${fontFamily}`;
-    return (t) => ctx.measureText(t).width + [...t].length * size * LETTER_SPACING;
+    const ctx = measureCtx, font = `${italic ? 'italic' : 'normal'} ${weight} ${size}px ${fontFamily}`;
+    if (widthCount > 20000) { widths.clear(); widthCount = 0; }
+    let known = widths.get(font);
+    if (!known) widths.set(font, known = new Map());
+    return (t) => {
+      let width = known.get(t);
+      if (width === undefined) {
+        if (activeFont !== font) ctx.font = activeFont = font;
+        width = ctx.measureText(t).width + [...t].length * size * LETTER_SPACING;
+        known.set(t, width);
+        widthCount++;
+      }
+      return width;
+    };
   }
   const approximate = size => t => [...t].length * size * (0.56 + LETTER_SPACING);
   /**
@@ -480,7 +493,11 @@
     if (!family || family.length > 80 || /[\x00-\x1f\x7f]/.test(family)) return FONT;
     return '"' + family.replace(/["\\]/g, char => '\\' + char) + '",' + FONT;
   }
-  const REDUCED_MOTION = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const motionQuery = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
+  const reducedMotion = () => !!motionQuery?.matches;
+  const RING = "0 0 0 2px #7c3aed, 0 0 0 4px #ffffffcc";
+  /** Kutunun yumuşak kenarı; fare üstündeyken ya da düzenlenirken üstüne belirgin çerçeve gelir (ilk yazılan gölge üstte çizilir). */
+  const setShadow = (d, state) => { d.style.boxShadow = state.editing || state.hover ? RING + ", " + state.glow : state.glow; };
   class OverlayRenderer {
     host;
     layers = /* @__PURE__ */ new Map();
@@ -495,29 +512,47 @@
     // Gözlenen ata öğeler ve onları izleyen katman sayısı.
     watched = new Map();
     onEdit;
+    onWarning;
+    peeking = false;
     onWindow = () => this.schedule();
+    onFullscreen = () => { this.attach(); this.schedule(); };
     constructor(options = {}) {
       this.onEdit = typeof options.onEdit === "function" ? options.onEdit : undefined;
+      this.onWarning = typeof options.onWarning === "function" ? options.onWarning : undefined;
       this.host = document.createElement("div");
       this.host.id = HOST_ID;
       Object.assign(this.host.style, { position: "absolute", top: "0", left: "0", width: "0", height: "0", zIndex: "2147483000", pointerEvents: "none" });
-      document.documentElement.appendChild(this.host);
+      this.attach();
       this.ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => this.schedule()) : void 0;
       // Kaydırmada yalnızca ekrandaki ve ekrana yakın katmanlar ölçülür; uzun bölümde her görsel için düzen hesabı yapılmaz.
       this.visible = new Set();
       this.io = typeof IntersectionObserver !== "undefined" ? new IntersectionObserver((entries) => {
         for (const e of entries) {
           if (e.isIntersecting) this.visible.add(e.target);
-          else this.visible.delete(e.target);
+          else {
+            this.visible.delete(e.target);
+            // Artık izlenmeyen katman eski yerinde kalmasın: gizlenen ya da kayan sayfanın yazıları yeni sayfanın üstünde duruyordu.
+            const l = this.layers.get(e.target);
+            if (l && !l.states.some((s) => s.editing)) this.show(l, false);
+          }
         }
         this.schedule();
-      }, { rootMargin: "300px 0px" }) : void 0;
+      }, { rootMargin: "100% 0px" }) : void 0;
+      // Sayfa görseli geçişsiz bir stil/sınıf değişikliğiyle kaydırabilir ya da gizleyebilir; boyut ve kaydırma olayı oluşmaz.
+      this.mo = typeof MutationObserver !== "undefined" ? new MutationObserver(this.onWindow) : void 0;
+      document.addEventListener("fullscreenchange", this.onFullscreen);
       window.addEventListener("resize", this.onWindow, { passive: true });
       // Yakalama aşaması: okuyucunun kendi kaydırma kabı (overflow: auto div) kaydığında da kutular taşınır.
       window.addEventListener("scroll", this.onWindow, { passive: true, capture: true });
       // Kaydırmalı okuyucularda sayfa transform geçişiyle yer değiştirir (boyut değişmez, kaydırma olmaz).
       window.addEventListener("transitionend", this.onWindow, true);
       window.visualViewport?.addEventListener("resize", this.onWindow);
+    }
+    /** Tam ekranda yalnızca tam ekran öğesinin içi görünür; katman kökü oraya taşınır. */
+    attach() {
+      const full = document.fullscreenElement;
+      const parent = full && !/^(?:img|video|canvas|iframe|object|embed)$/i.test(full.tagName) ? full : document.documentElement;
+      if (this.host.parentNode !== parent) parent.appendChild(this.host);
     }
     get layerCount() {
       return this.layers.size;
@@ -528,7 +563,18 @@
     setShowOriginal(v) {
       if (this.showOriginal === v) return;
       this.showOriginal = v;
-      this.host.style.display = v ? "none" : "";if(!v)this.schedule();
+      this.toggleHost();
+    }
+    /** Tuş basılıyken özgün sayfayı gösterir; ayarı değiştirmez. */
+    setPeek(v) {
+      if (this.peeking === v) return;
+      this.peeking = v;
+      this.toggleHost();
+    }
+    toggleHost() {
+      const hidden = this.showOriginal || this.peeking;
+      this.host.style.display = hidden ? "none" : "";
+      if (!hidden) this.schedule();
     }
     setFontScale(s) {
       if (this.fontScale === s) return;
@@ -559,6 +605,7 @@
         this.loadingFonts.add(choice);
         void fonts.ensure(bundled).then(ready => {
           this.loadingFonts.delete(choice);
+          if (!ready) this.onWarning?.(`“${choice}” yazı tipi yüklenemedi; standart yazı tipi kullanılıyor.`);
           if (!ready || !this.host.isConnected) return;
           for (const layer of this.layers.values()) layer.lastW = -1;
           this.schedule();
@@ -576,14 +623,18 @@
     render(img, bubbles) {
       // Yeni çeviri gelince kullanıcının düzeltmesi korunur; düzenleme sürüyorsa yeni çeviri düzenleme bitince çizilir.
       const old = this.layers.get(img), known = new Set(old?.bubbles.map((b) => b.id));
-      if (old?.spans.some((d) => d.dataset.editing)) { old.next = bubbles; return; }
+      if (old?.states.some((s) => s.editing)) { old.next = bubbles; return; }
       const edits = new Map((old?.bubbles || []).filter((b) => b.edited).map((b) => [b.id, b.tr]));
       if (edits.size) bubbles = bubbles.map((b) => edits.has(b.id) ? { ...b, tr: edits.get(b.id), edited: true, issue: null } : b);
-      this.remove(img);
       // Çevirisi olmayan balonlar (künye, sırası gelmemiş) çizilmez; büyüyen kutular yine de onların üstüne taşmaz.
       const others = bubbles.map((b) => b.box).filter((box) => box?.w > 0 && box?.h > 0);
       bubbles = bubbles.filter((b) => typeof b.tr === "string" && b.tr);
-      if (bubbles.length === 0 || !img.isConnected) return;
+      if (bubbles.length === 0 || !img.isConnected) { this.remove(img); return; }
+      // Ölçümler DOM'a dokunmadan yapılır; kutular eklendikten sonra ölçmek bütün sayfanın stilini yeniden hesaplatıyordu.
+      this.attach();
+      const tree = this.ancestry(img), measured = this.measure({img, ...tree});
+      this.remove(img);
+      const states = [];
       const el = document.createElement("div");
       el.style.all = "initial";
       guard(el);
@@ -607,8 +658,10 @@
           overflow: "hidden",
           pointerEvents: "auto",
           cursor: "text",
-          transition: "box-shadow .15s ease"
+          transition: reducedMotion() ? "none" : "box-shadow .15s ease"
         });
+        const state = { glow: "", editing: false, hover: false, dot: null };
+        states.push(state);
         // Metin yine de taşarsa baş tarafı görünsün; ortalanmış taşma ilk satırı da keserdi.
         d.style.alignItems = "safe center";
         d.style.justifyContent = "safe center";
@@ -616,7 +669,8 @@
         d.style.setProperty("letter-spacing", `${LETTER_SPACING}em`, "important");
         guard(d);
         d.lang = "tr";
-        d.title = b.text + " (çift tıklayarak düzelt)";
+        const doubt = b.edited ? "" : b.issue ? "Çeviriyi kontrol edin: " + b.issue : b.confidence < 65 ? "OCR emin değil; metin hatalı olabilir" : "";
+        d.title = b.text + " (çift tıklayarak düzelt)" + (doubt && "\n" + doubt);
         const t = document.createElement("span");
         t.style.all = "initial";
         Object.assign(t.style, { display: "block", color: "inherit", textAlign: "center", hyphens: "manual", textWrap: "balance", outline: "none", whiteSpace: "pre-wrap" });
@@ -626,26 +680,29 @@
         t.textContent = b.tr;
         d.appendChild(t);
         // Düşük güvenli OCR veya şüpheli çeviri (sayı/ad farklı): kesikli çerçeve yerine köşede küçük turuncu nokta.
-        if (b.confidence < 65 || b.issue) { const dot = document.createElement("span"); dot.style.all = "initial"; Object.assign(dot.style, { position: "absolute", top: "3px", right: "3px", width: "6px", height: "6px", borderRadius: "50%", background: "#f59e0b", boxShadow: "0 0 0 1.5px " + snap(b.bg) }); dot.title = b.issue ? "Çeviriyi kontrol edin: " + b.issue : "OCR emin değil; metin hatalı olabilir"; d.appendChild(dot); }
-        d.addEventListener("mouseenter", () => { if (!d.dataset.editing) d.style.boxShadow = d.dataset.glow + ", 0 0 0 2px #8b5cf6aa"; });
-        d.addEventListener("mouseleave", () => { if (!d.dataset.editing) d.style.boxShadow = d.dataset.glow; });
-        d.addEventListener("dblclick", (e) => { e.preventDefault(); e.stopPropagation(); this.edit(d, t, b, img, index); });
+        // Kullanıcının düzelttiği balonda gösterilmez.
+        if (doubt) { const dot = state.dot = document.createElement("span"); dot.style.all = "initial"; Object.assign(dot.style, { position: "absolute", top: "3px", right: "3px", width: "6px", height: "6px", borderRadius: "50%", background: "#f59e0b", boxShadow: "0 0 0 1.5px " + snap(b.bg) }); dot.title = doubt; d.appendChild(dot); }
+        d.addEventListener("mouseenter", () => { state.hover = true; setShadow(d, state); });
+        d.addEventListener("mouseleave", () => { state.hover = false; setShadow(d, state); });
+        d.addEventListener("dblclick", (e) => { e.preventDefault(); e.stopPropagation(); this.edit(d, t, b, img, index, state); });
         el.appendChild(d);
         // Yumuşak belirme (yalnızca saydamlık: konum/boyut değişmez).
-        if (!REDUCED_MOTION && d.animate && !known.has(b.id)) d.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: "ease-out" });
+        if (!reducedMotion() && d.animate && !known.has(b.id)) d.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: "ease-out" });
         return d;
       });
       this.host.appendChild(el);
-      const layer = { img, el, bubbles, spans, others, boxes: [], lastW: -1, lastH: -1, ...this.ancestry(img) };
+      const layer = { img, el, bubbles, spans, states, others, boxes: [], lastW: -1, lastH: -1, ...tree };
       this.layers.set(img, layer);
       this.ro?.observe(img);
+      const attributes = { attributes: true, attributeFilter: ["style", "class", "hidden"] };
+      this.mo?.observe(img, attributes);
       for (const node of layer.ancestors) {
         const n = this.watched.get(node) || 0;
-        if (!n) this.ro?.observe(node);
+        if (!n) { this.ro?.observe(node); this.mo?.observe(node, attributes); }
         this.watched.set(node, n + 1);
       }
       this.io?.observe(img);
-      this.position(layer);
+      this.apply(layer, measured);
     }
     /**
      * Görselin ataları izlenir: üstteki içerik büyüyünce ya da kaydırma çubuğu çıkınca görsel, kendi boyutu değişmeden kayar.
@@ -666,7 +723,7 @@
       }
       return {ancestors, clippers};
     }
-    /** Katmanı kırpan kapların görünen alanına sınırlar. */
+    /** Katmanı kırpan kapların görünen alanı (katman kenarlarından içeri, px). */
     clip(l, g) {
       let x0 = -Infinity, y0 = -Infinity, x1 = Infinity, y1 = Infinity;
       for (const {node, x, y} of l.clippers) {
@@ -676,17 +733,24 @@
         if (y) { y0 = Math.max(y0, top); y1 = Math.min(y1, top + node.clientHeight); }
       }
       const inset = [y0 - g.top, g.left + g.width - x1, g.top + g.height - y1, x0 - g.left].map((v) => Math.max(0, v));
-      if (inset.some((v) => v > 0)) l.el.style.setProperty("clip-path", `inset(${inset.map((v) => `${v}px`).join(" ")})`, "important");
-      else l.el.style.removeProperty("clip-path");
+      return inset.some((v) => v > 0) ? `inset(${inset.map((v) => `${v}px`).join(" ")})` : "";
+    }
+    show(l, on) {
+      if (l.shown === on) return;
+      l.shown = on;
+      l.el.style.setProperty("display", on ? "block" : "none", "important");
     }
     /** Kutunun içinde düzenleme: Enter kaydeder, Esc vazgeçer, Shift+Enter yeni satır. Tuşlar siteye (sayfa kısayolları) gitmez. */
-    edit(d, t, b, img, index) {
-      if (d.dataset.editing) return;
+    edit(d, t, b, img, index, state) {
+      if (state.editing) return;
       // Düzenlenen metin yumuşak tiresiz özgün çeviridir.
       const before = b.tr;
       t.textContent = before;
-      d.dataset.editing = "1";
-      d.style.boxShadow = d.dataset.glow + ", 0 0 0 2px #8b5cf6";
+      state.editing = true;
+      setShadow(d, state);
+      // Yazarken metin kutudan uzunsa kaydırılabilir ve komşu kutunun altında kalmaz.
+      d.style.overflow = "auto";
+      d.style.zIndex = "1";
       t.contentEditable = "plaintext-only";
       t.focus();
       getSelection()?.selectAllChildren(t);
@@ -694,12 +758,16 @@
       const finish = (save) => {
         t.removeEventListener("keydown", key, true); t.removeEventListener("blur", blur);
         for (const k of ["keyup", "keypress", "input"]) t.removeEventListener(k, stop, true);
-        t.contentEditable = "false"; delete d.dataset.editing; d.style.boxShadow = d.dataset.glow;
+        t.contentEditable = "false"; state.editing = false; setShadow(d, state);
+        d.style.overflow = "hidden"; d.style.zIndex = "";
+        d.scrollTop = 0;
         const text = t.textContent.replace(/­/g, "").trim();
         if (save && text) {
           if (text !== before) {
             b.edited = true;
             b.tr = text;
+            state.dot?.remove();
+            d.title = b.text + " (çift tıklayarak düzelt)";
             try { this.onEdit?.(img, b, index, text); } catch (error) { console.error("Manga Çeviri düzenleme kaydı başarısız", error); }
           }
           t.textContent = text;
@@ -716,14 +784,17 @@
     remove(img) {
       const l = this.layers.get(img);
       if (!l) return;
-      l.el.remove();
+      // Önce kayıt silinir: düzenlenen kutu kaldırılınca "blur" hemen çalışır ve bekleyen çeviriyi yeniden çizmeye kalkardı.
       this.layers.delete(img);
+      l.el.remove();
       this.ro?.unobserve(img);
       for (const node of l.ancestors) {
         const n = (this.watched.get(node) || 1) - 1;
         if (n) this.watched.set(node, n);
         else { this.watched.delete(node); this.ro?.unobserve(node); }
       }
+      // MutationObserver tek öğeyi bırakamaz; izlenen katman kalmayınca tümü bırakılır.
+      if (!this.layers.size) this.mo?.disconnect();
       this.io?.unobserve(img);
       this.visible.delete(img);
     }
@@ -735,6 +806,8 @@
       cancelAnimationFrame(this.raf);
       this.ro?.disconnect();
       this.io?.disconnect();
+      this.mo?.disconnect();
+      document.removeEventListener("fullscreenchange", this.onFullscreen);
       window.removeEventListener("resize", this.onWindow);
       window.removeEventListener("scroll", this.onWindow, true);
       window.removeEventListener("transitionend", this.onWindow, true);
@@ -745,19 +818,21 @@
       if (this.raf) return;
       this.raf = requestAnimationFrame(() => {
         this.raf = 0;
-        if (this.showOriginal) return;
-        const vh = window.innerHeight, origin = this.origin();
+        if (this.showOriginal || this.peeking) return;
+        // Site kök öğeyi silmiş olabilir (ör. içeriği baştan yazan okuyucu).
+        this.attach();
+        const origin = this.origin();
         const candidates = this.io ? [...this.visible] : [...this.layers.keys()];
+        // Önce hepsi ölçülür, sonra hepsi yazılır: sırayla yapılınca her görsel sayfa düzenini yeniden hesaplatıyordu.
+        // Ekranın hemen dışına kayan görsel de taşınır; atlanırsa yazıları eski yerinde, başka içeriğin üstünde kalıyordu.
+        const work = [];
         for (const img of candidates) {
           const l = this.layers.get(img);
-          if (!l) continue;
-          if (!img.isConnected) {
-            this.remove(img);
-            continue;
-          }
-          const r = img.getBoundingClientRect();
-          if (r.bottom <= 0 || r.top >= vh) continue;
-          this.position(l, r, origin);
+          if (l) work.push([l, img.isConnected ? this.measure(l, origin) : undefined]);
+        }
+        for (const [l, measured] of work) {
+          if (measured === undefined) this.remove(l.img);
+          else this.apply(l, measured);
         }
       });
     }
@@ -767,13 +842,28 @@
       const r = this.host.getBoundingClientRect();
       return {left: r.left, top: r.top};
     }
-    position(l, r = l.img.getBoundingClientRect(), origin = this.origin()) {
-      const g = imageGeometry(r, getComputedStyle(l.img), l.img), frame = l.el.style;
-      frame.left = `${g.left - origin.left}px`;
-      frame.top = `${g.top - origin.top}px`;
-      frame.width = `${g.width}px`;
-      frame.height = `${g.height}px`;
-      this.clip(l, g);
+    position(l) { this.apply(l, this.measure(l)); }
+    /** Yalnızca okur: görselin yeri ve kırpılması. Görünmeyen görsel (display: none, visibility: hidden) için null. */
+    measure(l, origin = this.origin()) {
+      const r = l.img.getBoundingClientRect(), cs = getComputedStyle(l.img);
+      if (!(r.width > 0 && r.height > 0) || cs.visibility !== "visible") return null;
+      const g = imageGeometry(r, cs, l.img);
+      return {g, frame: [g.left - origin.left, g.top - origin.top, g.width, g.height].map((v) => `${v}px`), clip: this.clip(l, g)};
+    }
+    /** Yalnızca yazar. */
+    apply(l, measured) {
+      this.show(l, !!measured);
+      if (!measured) return;
+      const {g, frame, clip} = measured;
+      if (frame.join() !== l.lastFrame) {
+        l.lastFrame = frame.join();
+        [l.el.style.left, l.el.style.top, l.el.style.width, l.el.style.height] = frame;
+      }
+      if (clip !== l.lastClip) {
+        l.lastClip = clip;
+        if (clip) l.el.style.setProperty("clip-path", clip, "important");
+        else l.el.style.removeProperty("clip-path");
+      }
       // Kutular yalnızca görünen çizim alanı değişince yeniden dizilir. Çizim yalnızca kaydıysa (object-fit: contain ve kap
       // genişledi/kısaldı) boyut aynı kalır ama kutular yine taşınır; önceden bu durumda eski yerinde kalıyorlardı.
       const area = {W: g.W, H: g.H, x0: Math.max(0, -g.ox), y0: Math.max(0, -g.oy), x1: Math.min(g.W, g.width - g.ox), y1: Math.min(g.H, g.height - g.oy)};
@@ -817,8 +907,8 @@
         d.style.setProperty("font-weight", String(style.weight), "important");
         d.style.setProperty("font-style", style.italic ? "italic" : "normal", "important");
         d.style.setProperty("font-size", `${size}px`, "important");
-        const text = d.firstElementChild;
-        if (!d.dataset.editing && text.textContent !== box.text) text.textContent = box.text;
+        const text = d.firstElementChild, state = l.states[i];
+        if (!state.editing && text.textContent !== box.text) text.textContent = box.text;
         const ink = this.matchTextColor ? b.inkColors : null;
         const fill = toRGB(ink?.fill) ? ink.fill : b.fg ?? "#111111";
         const outline = toRGB(ink?.outline) ? ink.outline : null;
@@ -833,9 +923,9 @@
         // Balon gibi yuvarlak köşe ve kendi renginde yumuşak kenar: kutu balonun içine karışır, sert dikdörtgen görünmez.
         d.style.borderRadius = `${Math.round(Math.min(18, Math.min(w, h) * 0.3))}px`;
         const f = Math.round(Math.max(2, Math.min(10, Math.min(w, h) * 0.12)));
-        d.dataset.glow = `0 0 ${f}px ${Math.ceil(f / 2)}px ${bg}`;
-        if (!d.dataset.editing) d.style.boxShadow = d.dataset.glow;
-        d.style.textShadow = `0 0 2px ${bg}, 0 0 1px ${bg}`;
+        // Durum "data-" özniteliğinde değil betikte durur: öznitelik okumak her seferinde satır içi stili yeniden yazdırıyordu.
+        state.glow = `0 0 ${f}px ${Math.ceil(f / 2)}px ${bg}`;
+        setShadow(d, state);
       });
     }
   }

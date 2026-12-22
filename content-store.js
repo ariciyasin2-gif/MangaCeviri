@@ -69,10 +69,10 @@
       }
       return true;
     }
-    /** Yalnızca henüz başlamamış görevleri iptal eder (çalışanlara dokunmaz) veya hepsini. */
+    /** Yalnızca henüz başlamamış görevleri iptal eder (çalışanlara dokunmaz) veya hepsini. `keep` içindeki anahtarlar sürer. */
     cancelAll(opts = {}) {
       for (const t of [...this.tasks.values()]) {
-        if (!t.started || opts.includeRunning) this.cancel(t.key);
+        if ((!t.started || opts.includeRunning) && !opts.keep?.has(t.key)) this.cancel(t.key);
       }
     }
     pump() {
@@ -208,7 +208,8 @@
       const s = tx.objectStore(store);
       const rec = await req(s.get(key));
       if (!rec) return void 0;
-      if (rec.version !== version) {
+      // Yazı tipi eşleştirilmiş OCR kaydı, sabit yazı tipi ("-fixed") isteğine de yeter; silinip yeniden okunmaz.
+      if (rec.version !== version && rec.version + '-fixed' !== version) {
         const totals = await this.totals(s);
         totals.entries--;
         totals.bytes -= rec.size;
@@ -321,9 +322,11 @@
       if (!r?.ok) throw Error(r?.error || "Önbellek yanıt vermedi.");
       return r;
     }
+    // Hatayı "kayıt yok"tan ayırır: ücretli çeviride kayıtlı sonuç görülemeden istek gönderilmez.
+    async read(store, key, version) { return (await this.call({op: "get", store, key, version})).value ?? void 0; }
     // Önbellek erişilemezse çeviri durmaz: okuma boş döner, yazma atlanır. Temizleme hatası kullanıcıya gösterilir.
     async get(store, key, version) {
-      try { return (await this.call({op: "get", store, key, version})).value ?? void 0; }
+      try { return await this.read(store, key, version); }
       catch (e) { this.warn(e); return void 0; }
     }
     async put(store, key, value, version) {
@@ -362,21 +365,37 @@
       this.prefix = 'mangaflow.edits.' + prefix + '.';
       this.chain = Promise.resolve();
     }
-    key(bubble) { return this.prefix + bubble.id; }
+    // Balon kimliğinin sonundaki sıra numarası okuma yönüyle değişebilir. Kayıt bu yüzden görselin kimliği ile balonun
+    // yerine bağlanır. Sıra numaralı kayıt da konumla birlikte tutulur: OCR güncellenip kutular biraz kayınca düzeltme
+    // onunla bulunur. Eski sürümün konumsuz kayıtları olduğu gibi okunur.
+    place(bubble) {
+      const {x, y, w, h} = bubble.box || {}, at = [x, y, w, h];
+      return at.every(Number.isFinite) ? at.map(v => Math.round(v * 1000)) : null;
+    }
+    key(bubble) {
+      const at = this.place(bubble);
+      return at ? this.prefix + bubble.id.replace(/-\d+$/, '') + '@' + at.join() : this.orderKey(bubble);
+    }
+    orderKey(bubble) { return this.prefix + bubble.id; }
+    near(row, bubble) {
+      const at = this.place(bubble);
+      return !row?.at || !at || row.at.every((v, i) => Math.abs(v - at[i]) <= 30);
+    }
     write(bubble, value) {
-      const record = {[this.key(bubble)]: {text: bubble.text, value}};
+      const row = {text: bubble.text, value}, at = this.place(bubble);
+      const record = {[this.key(bubble)]: row, [this.orderKey(bubble)]: at ? {...row, at} : row};
       this.chain = this.chain.catch(() => {}).then(() => this.storage.set(record));
       return this.chain;
     }
     async load(bubbles) {
       if (!bubbles.length) return new Map();
       await this.chain.catch(() => {});
-      const saved = await this.storage.get(bubbles.map(b => this.key(b)));
+      const saved = await this.storage.get(bubbles.flatMap(b => [this.key(b), this.orderKey(b)]));
       const found = new Map();
       for (const bubble of bubbles) {
-        const row = saved[this.key(bubble)];
-        if (row?.text === bubble.text && typeof row.value === 'string' && row.value.trim())
-          found.set(bubble.id, row.value);
+        const ordered = saved[this.orderKey(bubble)];
+        const row = [saved[this.key(bubble)], this.near(ordered, bubble) ? ordered : undefined].find(row => row?.text === bubble.text && typeof row.value === 'string' && row.value.trim());
+        if (row) found.set(bubble.id, row.value);
       }
       return found;
     }
