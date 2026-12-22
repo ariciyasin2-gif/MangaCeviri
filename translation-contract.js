@@ -195,17 +195,27 @@
   // Sözlük terimi Türkçe ek alabilir: "gölge ordusu" → "gölge ordusunu", "gölge ordumuz", "gölge orduları"; "Avcı" → "Avcı'ya".
   // Ünlüyle başlayan ekten önce son ünsüz yumuşar ("kitap" → "kitabı", "Kılıç" → "Kılıcı", "renk" → "rengi") veya dar ünlü düşer ("şehir" → "şehri").
   const SOFT = { p: "b", ç: "c", t: "d", k: "ğ", g: "ğ" }, HARD = { b: "p", c: "ç", d: "t", ğ: "k" };
-  // Terimden sonra gelebilecek ekler (çoğul, iyelik, hâl, ek-fiil, yapım ve fiil çekimi); art arda gelebilir.
-  const SUFFIXES = new RegExp("^(?:'\\p{L}+|(?:l[ae]r|[ysnş]?[ıiuü]|[yn]?[ae]|(?:y?l|c|ç|y?s|m)[ae]|n?[dt][ae]n?|n?[ıiuü]n|[ıiuü]?[mn](?:[ıiuü]z)?|l[ıiuü][kğ]?|s[ıiuü][zn]|[cç][ıiuü][kğ]?|y?[dt][ıiuü][rkmn]?|y?m[ıiuü]ş|ki|yken|y[ıiuü][mz]|[ıiuü]?yor|m[ae][kz]|y?[ae]c[ae][kğ]|[ae]r|[ıiuü][rplkğ]|y?[ae]n)+)?(?![\\p{L}\\p{N}])", "u");
+  // Terimden sonra gelebilecek tek ek (çoğul, iyelik, hâl, ek-fiil, yapım ve fiil çekimi); en uzunu 5 harftir.
+  const SUFFIX = /^(?:l[ae]r|[ysnş]?[ıiuü]|[yn]?[ae]|(?:y?l|c|ç|y?s|m)[ae]|n?[dt][ae]n?|n?[ıiuü]n|[ıiuü]?[mn](?:[ıiuü]z)?|l[ıiuü][kğ]?|s[ıiuü][zn]|[cç][ıiuü][kğ]?|y?[dt][ıiuü][rkmn]?|y?m[ıiuü]ş|ki|yken|y[ıiuü][mz]|[ıiuü]?yor|m[ae][kz]|y?[ae]c[ae][kğ]|[ae]r|[ıiuü][rplkğ]|y?[ae]n)$/, SUFFIX_MAX = 5, ENDING_MAX = 24;
+  /** Terimden sonraki harfler yalnızca art arda eklerden mi oluşuyor? Ekler birbirinin parçası olabildiği için ("ını" = "ı"+"nı" = "ın"+"ı")
+   *  tek bir "(…)+" ifadesi üstel sürede çalışırdı; burada ulaşılabilen konumlar soldan sağa bir kez işaretlenir. */
+  function isEnding(run) {
+    if (run.length > ENDING_MAX) return false;
+    const reached = [true];
+    for (let i = 0; i < run.length; i++) if (reached[i])
+      for (let end = i + 1; end <= Math.min(run.length, i + SUFFIX_MAX); end++) if (!reached[end] && SUFFIX.test(run.slice(i, end))) reached[end] = true;
+    return !!reached[run.length];
+  }
   /** Terim sözcük başında ve ardından yalnızca Türkçe ek gelerek geçiyor mu? "Han", "şahane" ya da "hangi" içinde sayılmaz. */
   function atWord(t, g) {
+    const letter = /[\p{L}\p{N}]/u, startsWord = letter.test(g[0]), endsWord = letter.test(g.at(-1));
     for (let i = t.indexOf(g); g && i >= 0; i = t.indexOf(g, i + 1)) {
-      if (/^[\p{L}\p{N}]/u.test(g) && /[\p{L}\p{N}]$/u.test(t.slice(Math.max(0, i - 1), i))) continue;
-      const rest = t.slice(i + g.length);
-      if (!/[\p{L}\p{N}]$/u.test(g)) return true;
-      if (!SUFFIXES.test(rest)) continue;
+      if (startsWord && i && letter.test(t[i - 1])) continue;
+      if (!endsWord) return true;
+      const run = t.slice(i + g.length, i + g.length + ENDING_MAX + 1).match(/^[\p{L}\p{N}]*/u)[0];
+      if (!isEnding(run)) continue;
       // Çok kısa terimde ek ünlü uyumuna da uymalı: "Han" → "hana" evet, "hane" hayır ("rol" → "rolü" gibi l ile bitenler hariç).
-      const own = g.match(/[aeıioöuü](?=[^aeıioöuü]*$)/)?.[0], next = rest.match(/^\p{L}*?([aeıioöuü])/u)?.[1], back = v => "aıou".includes(v);
+      const own = g.match(/[aeıioöuü](?=[^aeıioöuü]*$)/)?.[0], next = run.match(/[aeıioöuü]/)?.[0], back = v => "aıou".includes(v);
       if (g.length <= 3 && !g.endsWith("l") && own && next && back(own) !== back(next)) continue;
       return true;
     }

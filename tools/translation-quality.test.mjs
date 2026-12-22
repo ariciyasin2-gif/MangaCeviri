@@ -191,3 +191,16 @@ test('OPUS: modelin aynen döndürdüğü tek kelimelik replik sabit karşılı�
   // Kullanıcının sözlüğü sabit karşılıktan önce gelir.
   assert.deepEqual((await opus.translate({balloons: [{id: 'a', text: 'Dodge!'}], glossary: {Dodge: 'Sıyrıl'}})).translations, ['Sıyrıl!']);
 });
+
+test('Ek denetimi uzun ve yanıltıcı metinde donmaz; gerçek ek zincirleri kabul edilmeyi sürdürür', () => {
+  for (const ending of ['lerinkinden', 'larımızdan', 'cılıktan', 'laşıyor', 'ymışsınız', 'ndekiler', 'yacağım']) assert.equal(hasTerm('avcı' + ending + ' geldi', 'avcı'), true, ending);
+  const attacks = [];
+  for (const unit of ['ını', 'ın', 'ı', 'a', 'lar', 'yı', 'nda', 'cı', "'ı", 'ın ', 'avcıq ', 'avcıını ', "avcı'q", '\u0307ı'])
+    for (const size of [40, 5000]) for (const end of ['q', '']) attacks.push('avcı' + unit.repeat(Math.ceil(size / unit.length)).slice(0, size) + end);
+  hasTerm('avcı', 'avcı'); // derleme süresi ölçüme girmesin
+  const start = performance.now();
+  for (const text of attacks) { hasTerm(text, 'avcı'); hasTerm(text, 'ı'); }
+  const ms = performance.now() - start;
+  assert.ok(ms < 50, attacks.length * 2 + ' denetim ' + ms.toFixed(1) + ' ms sürdü');
+  assert.equal(hasTerm('avcı' + 'ını'.repeat(1666) + 'q', 'avcı'), false);
+});
