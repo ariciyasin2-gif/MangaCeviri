@@ -53,37 +53,43 @@
   function bounds(mask, stride, height, left, right) {
     let minX = right, minY = height, maxX = left - 1, maxY = -1;
     for (let y = 0; y < height; y++) {
-      for (let x = left; x < right; x++) {
-        if (!mask[y * stride + x]) continue;
-        minX = Math.min(minX, x);
-        maxX = Math.max(maxX, x);
-        minY = Math.min(minY, y);
-        maxY = y;
-      }
+      const row = y * stride;
+      let x = left;
+      while (x < right && !mask[row + x]) x++;
+      if (x === right) continue;
+      if (x < minX) minX = x;
+      if (maxY < 0) minY = y;
+      maxY = y;
+      // Satırın sağından yalnızca bilinen en sağ noktaya kadar bak.
+      for (x = right - 1; x > maxX && !mask[row + x]; x--);
+      if (x > maxX) maxX = x;
     }
     return maxY >= 0 && {x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1};
   }
 
   function shape(mask, stride, box, chars) {
     const width = Math.min(144, Math.max(22, chars * 8));
-    const values = new Float32Array(width * SHAPE_HEIGHT);
-    for (let y = 0; y < SHAPE_HEIGHT; y++) {
+    const size = width * SHAPE_HEIGHT, values = new Float32Array(size), pixels = new Float32Array(size);
+    const left = new Uint16Array(width), right = new Uint16Array(width);
+    for (let x = 0; x < width; x++) {
+      left[x] = box.x + Math.floor((x + 0.25) * box.w / width);
+      right[x] = box.x + Math.floor((x + 0.75) * box.w / width);
+    }
+    for (let y = 0, i = 0; y < SHAPE_HEIGHT; y++) {
       const row1 = (box.y + Math.floor((y + 0.25) * box.h / SHAPE_HEIGHT)) * stride;
       const row2 = (box.y + Math.floor((y + 0.75) * box.h / SHAPE_HEIGHT)) * stride;
-      for (let x = 0; x < width; x++) {
-        const x1 = box.x + Math.floor((x + 0.25) * box.w / width);
-        const x2 = box.x + Math.floor((x + 0.75) * box.w / width);
-        values[y * width + x] = (mask[row1 + x1] + mask[row1 + x2] + mask[row2 + x1] + mask[row2 + x2]) * 0.25;
+      for (let x = 0; x < width; x++, i++) {
+        values[i] = (mask[row1 + left[x]] + mask[row1 + right[x]] + mask[row2 + left[x]] + mask[row2 + right[x]]) * 0.25;
       }
     }
     // Küçük hizalama farklarının ve pikselleşmenin etkisini azalt.
-    const pixels = values.map((value, i) => {
-      const x = i % width;
-      return value * 0.5
-        + (x > 0 ? values[i - 1] * 0.125 : 0)
-        + (x + 1 < width ? values[i + 1] * 0.125 : 0)
-        + (values[i - width] || 0) * 0.125 + (values[i + width] || 0) * 0.125;
-    });
+    for (let y = 0, i = 0; y < SHAPE_HEIGHT; y++) {
+      for (let x = 0; x < width; x++, i++) {
+        pixels[i] = values[i] * 0.5
+          + ((x > 0 ? values[i - 1] : 0) + (x + 1 < width ? values[i + 1] : 0)
+          + (y > 0 ? values[i - width] : 0) + (y + 1 < SHAPE_HEIGHT ? values[i + width] : 0)) * 0.125;
+      }
+    }
     return {pixels, aspect: box.w / box.h};
   }
 

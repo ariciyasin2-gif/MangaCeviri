@@ -304,6 +304,68 @@ async function checkOverlayLayout(browser) {
   });
   assert.deepEqual(hits, ['top', 'overlay'], 'Katman kaydırma kabının dışına taştı');
   await page.close();
+
+  // Önceki sayfanın yazıları, yerine gelen sayfanın üstünde kalmaz.
+  const box = 'display:block;width:600px;height:600px';
+  const ghost = (page, change) => page.evaluate(async change => {
+    const img = await place('#a', 600, 600, [[.3, .1, .3, .1, 'Merhaba']]);
+    (0, eval)(change);
+    await new Promise(resolve => setTimeout(resolve, 700));
+    const d = R.layers.get(img).spans[0], r = d.getBoundingClientRect();
+    return d.checkVisibility() && r.width > 0 && r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight;
+  }, change);
+  for (const [name, body, change] of [
+    ['display:none ile değişen sayfa', `<img id=a style="${box}"><img id=b style="${box};display:none">`,
+      'a.style.display = "none"; b.style.display = "block"'],
+    ['visibility ile değişen sayfa', `<img id=a style="${box}">`, 'a.style.visibility = "hidden"'],
+    ['Yana kayan sayfa', `<div id=t style="display:flex;width:1200px;transition:transform 200ms"><img id=a style="${box}"><img id=b style="${box}"></div>`,
+      't.style.transform = "translateX(-1200px)"'],
+    ['Üstte büyüyen içerik', `<div id=t></div><img id=a style="${box}"><div style="height:3000px"></div>`, 't.style.height = "900px"']
+  ]) {
+    page = await open(body);
+    assert.equal(await ghost(page, change), false, name + ': eski yazı ekranda kaldı');
+    await page.close();
+  }
+
+  page = await open('<div id=slide><img id=p style="display:block;width:400px;height:300px"></div>');
+  await page.evaluate(() => place('#p', 400, 300, [[.45, .45, .1, .1, 'Evet']]));
+  await page.evaluate(() => { document.querySelector('#slide').style.transform = 'translateX(50px)'; });
+  await aligned(page, 'Geçişsiz kaydırma', '#p', 'r => [r.left + 200, r.top + 150]');
+  await page.close();
+
+  page = await open('<div id=reader><img id=p style="display:block;width:400px;height:300px"></div><button id=full onclick="reader.requestFullscreen()">Tam ekran</button>');
+  await page.evaluate(() => place('#p', 400, 300, [[.4, .4, .2, .2, 'Evet']]));
+  const onTop = () => page.waitForFunction(() => {
+    const r = R.layers.get(document.querySelector('#p')).spans[0].getBoundingClientRect();
+    return !!document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('#mangaflow-root');
+  }, null, {timeout: 3000}).catch(() => { throw Error('Tam ekranda çeviri görünmüyor'); });
+  await page.click('#full');
+  await page.waitForFunction(() => !!document.fullscreenElement);
+  await onTop();
+  await aligned(page, 'Tam ekran', '#p', 'r => [r.left + 200, r.top + 150]');
+  await page.evaluate(() => document.exitFullscreen());
+  await page.waitForFunction(() => document.querySelector('#mangaflow-root').parentNode === document.documentElement);
+  await aligned(page, 'Tam ekrandan çıkış', '#p', 'r => [r.left + 200, r.top + 150]');
+  await page.close();
+
+  page = await open('<img id=p style="display:block;width:600px;height:600px">');
+  await page.emulateMedia({reducedMotion: 'reduce'});
+  const editing = await page.evaluate(async () => {
+    const img = await place('#p', 600, 600, [[.3, .1, .3, .1, 'Merhaba']]), rows = tr => [{id: '#p0', box: {x: .3, y: .1, w: .3, h: .1}, text: 'HEY', tr, issue: 'sayı', bg: '#ffffff', confidence: 99}];
+    R.render(img, rows('Şüpheli'));
+    const d = R.layers.get(img).spans[0], out = {transition: d.style.transition, title: d.title, dots: d.childElementCount};
+    d.dispatchEvent(new MouseEvent('dblclick', {bubbles: true}));
+    d.firstChild.textContent = 'Elle';
+    d.firstChild.blur();
+    out.edited = [d.childElementCount, d.title];
+    // Düzenleme sürerken yeni çeviri gelir ve görsel kaldırılır: hata oluşmaz, sahipsiz kutu kalmaz.
+    d.dispatchEvent(new MouseEvent('dblclick', {bubbles: true}));
+    R.render(img, rows('Yeni'));
+    R.remove(img);
+    return {...out, left: R.host.childElementCount, layers: R.layers.size};
+  });
+  assert.deepEqual(editing, {transition: 'none', title: 'HEY (çift tıklayarak düzelt)\nÇeviriyi kontrol edin: sayı', dots: 2, edited: [1, 'HEY (çift tıklayarak düzelt)'], left: 0, layers: 0});
+  await page.close();
 }
 
 // Claude modunda ücretli istek: başarısız, yarım ya da sonucu bilinmeyen istek yalnızca elle yeniden gönderilir.
@@ -631,6 +693,31 @@ async function main() {
     await first.reload();
     await expectTranslation(first);
     console.log('PASS Elle düzeltme yenilemede korundu ve siteye özel silinebildi.');
+    // Tembel yükleyici yalnızca <source> adresini değiştirir: küçük yer tutucunun yerine gelen sayfa çevrilir.
+    await first.evaluate(async()=>{
+      document.body.insertAdjacentHTML('beforeend','<picture><source><img id=lazy src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></picture>');
+      const lazy=document.querySelector('#lazy');
+      await new Promise(resolve=>setTimeout(resolve,300));
+      lazy.previousElementSibling.srcset='/lazy-source.png';
+      lazy.scrollIntoView();
+    });
+    await first.waitForFunction(()=>document.querySelectorAll('#mangaflow-root > div').length===2,null,{timeout:9000})
+      .catch(()=>{throw Error('<source> ile gelen sayfa çevrilmedi');});
+    await first.evaluate(()=>document.querySelector('picture').remove());
+    await first.waitForFunction(()=>document.querySelectorAll('#mangaflow-root > div').length===1);
+    // Tuş basılıyken özgün sayfa görünür; yazı alanında tuş siteye aittir.
+    await first.bringToFront();
+    const shown=()=>first.evaluate(()=>getComputedStyle(document.querySelector('#mangaflow-root')).display!=='none');
+    await first.keyboard.down('Backquote');
+    assert.equal(await shown(),false,'Basılı tutulan tuş çevirileri gizlemedi');
+    await first.keyboard.up('Backquote');
+    assert.equal(await shown(),true);
+    await first.evaluate(()=>{const input=document.createElement('input');input.id='search';document.body.append(input);input.focus();});
+    await first.keyboard.down('Backquote');
+    assert.equal(await shown(),true,'Yazı alanında tuş çevirileri gizledi');
+    await first.keyboard.up('Backquote');
+    await first.evaluate(()=>document.querySelector('#search').remove());
+    console.log('PASS <source> ile gelen sayfa çevrilir; basılı tutulan tuş özgün sayfayı gösterir.');
     const set=translationMode=>worker.evaluate(translationMode=>chrome.storage.local.set({
       'mangaflow.settings':{translationMode,autoTranslate:true},'mangaflow.claudeKey':'fixture'
     }),translationMode);

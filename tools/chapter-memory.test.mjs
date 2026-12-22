@@ -2,10 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import '../translation-contract.js';
 import '../chapter-memory.js';
+import {indexedDB} from 'fake-indexeddb';
 import '../content-store.js';
 import {ClaudeClient,engineFor} from '../claude-client.js';
 
-const {Corrections} = globalThis.MangaFlowStore;
+const {Cache,Corrections} = globalThis.MangaFlowStore;
 const C = globalThis.MangaFlowTranslation;
 const {scope,merge,ChapterMemory} = globalThis.MangaFlowMemory;
 const chapter = suffix => scope('https://reader.example/comics/solo-leveling-ab39' + suffix);
@@ -120,4 +121,15 @@ test('Okuma yönü balon sırasını değiştirse de düzeltme doğru balonda ka
   assert.equal((await c.load(ltr)).get('img-2'),'Eski sürüm kaydı');
   await c.write(ltr[2],'Yeni');
   assert.equal((await c.load(ltr)).get('img-2'),'Yeni');
+});
+test('Yazı tipi ayarı değişince eşleştirilmiş OCR kaydı silinmez',async()=>{
+  const cache=new Cache(crypto.randomUUID(),indexedDB);
+  await cache.put('ocr','a',['auto'],'v1');
+  assert.deepEqual(await cache.get('ocr','a','v1-fixed'),['auto']);
+  assert.deepEqual(await cache.get('ocr','a','v1'),['auto']);
+  // Sabit yazı tipiyle okunan kayıtta eşleştirme yoktur; otomatik seçim için yeniden okunur.
+  await cache.put('ocr','b',['fixed'],'v1-fixed');
+  assert.equal(await cache.get('ocr','b','v1'),undefined);
+  assert.equal(await cache.get('ocr','a','v2-fixed'),undefined);
+  await cache.close();
 });

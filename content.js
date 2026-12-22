@@ -160,6 +160,8 @@
           if (m.type === "attributes") {
             const t = m.target;
             if (t instanceof HTMLImageElement) this.reset(t);
+            // Tembel yükleyici yalnızca <picture> içindeki <source> adresini değiştirebilir; görselin kendi özniteliği değişmez.
+            else if (t instanceof HTMLSourceElement && t.parentElement instanceof HTMLPictureElement) t.parentElement.querySelectorAll("img").forEach((i) => this.reset(i));
           } else {
             m.addedNodes.forEach((n) => this.scanNode(n));
             m.removedNodes.forEach((n) => this.forgetNode(n));
@@ -678,11 +680,14 @@
       return ctx.getImageData(0, 0, dw, dh);
     };
     const styled = [];
+    let sliceStart = performance.now();
     for (const [i, {appearanceLines, ...balloon}] of bubbles.entries()) {
-      if (i % (candidates.length ? 6 : 12) === 0) {
-        // Uzun webtoon görselinde sekme, iptal mesajlarını arada işleyebilir.
-        if (i) await new Promise(resolve => setTimeout(resolve, 0));
+      // Yazı tipi eşleştirme balon başına onlarca ms sürebilir. Görünen sekmede kaydırma takılmasın diye sık ara verilir;
+      // gizli sekmede zamanlayıcılar saniyede bire indiği için daha seyrek.
+      if (i && performance.now() - sliceStart > (globalThis.document?.hidden ? 250 : 12)) {
+        await new Promise(resolve => setTimeout(resolve, 0));
         abortIfNeeded(signal);
+        sliceStart = performance.now();
       }
       const pixels = crop(balloon.box, 0.06, 0.12, 128, 96);
       const colors = pixels && appearance.balloonColors(pixels.data,pixels.width,pixels.height);
@@ -1141,7 +1146,7 @@
       const row=results.get(img)?.find((r)=>r.id===bubble.id);
       if (row && row.id===bubble.id) Object.assign(row,{edited:true,tr:value,issue:null});
       void corrections.write(bubble,value).catch(()=>onWarning('Elle yapılan düzeltme kaydedilemedi.'));
-    }});
+    },onWarning:message=>onWarning(message)});
     const ocr = new RealOcr();
     let credentialRevision = 0, credentialWarning;
     const makeTranslator = () => {
@@ -1829,6 +1834,17 @@
       return false;
     }
     chrome.runtime.onMessage.addListener(onMessage);
+    // 1'in solundaki tuş (Backquote) basılı tutulduğu sürece özgün sayfa görünür. Yazı yazılırken ve kısayollarda çalışmaz.
+    function onPeek(e) {
+      if (e.type === 'keydown') {
+        const el = e.composedPath()[0];
+        if (e.code !== 'Backquote' || e.repeat || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey ||
+            el?.isContentEditable || /^(?:INPUT|TEXTAREA|SELECT)$/.test(el?.tagName)) return;
+        overlay.setPeek(true);
+      } else if (e.type === 'blur' || e.code === 'Backquote') overlay.setPeek(false);
+    }
+    for (const type of ['keydown','keyup']) window.addEventListener(type, onPeek, true);
+    window.addEventListener('blur', onPeek);
     function destroy() {
       generation++;
       session.abort();
@@ -1836,6 +1852,8 @@
       nav?.removeEventListener("navigatesuccess", onNavEvent);
       window.removeEventListener("popstate", onNavEvent);
       window.removeEventListener("hashchange", onNavEvent);
+      for (const type of ['keydown','keyup']) window.removeEventListener(type, onPeek, true);
+      window.removeEventListener('blur', onPeek);
       chrome.storage.onChanged.removeListener(storageChanged);
       navTimers.forEach(clearTimeout);
       watcher.stop();

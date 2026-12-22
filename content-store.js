@@ -208,7 +208,8 @@
       const s = tx.objectStore(store);
       const rec = await req(s.get(key));
       if (!rec) return void 0;
-      if (rec.version !== version) {
+      // Yazı tipi eşleştirilmiş OCR kaydı, sabit yazı tipi ("-fixed") isteğine de yeter; silinip yeniden okunmaz.
+      if (rec.version !== version && rec.version + '-fixed' !== version) {
         const totals = await this.totals(s);
         totals.entries--;
         totals.bytes -= rec.size;
