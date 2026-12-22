@@ -270,6 +270,10 @@ new (require('vm').Script)(popupScript);
  await page.waitForFunction(()=>window.sent.some(m=>m.type==='mt:retry-image-origins'));
  assert.deepEqual(await page.evaluate(()=>window.sent.find(m=>m.type==='mt:retry-image-origins').origins),['https://cdn.example:8443']);
  assert.equal(await count('translateNow'),manual);
+ await page.evaluate(()=>{window.testProgress={total:3,done:0,failed:3,errors:['https://*','https://*.com','https://%2a'].map(o=>({time:1,message:'Görsel alan adı için erişim izni gerekli: '+o}))};});
+ await page.waitForFunction(()=>document.querySelector('#panelTitle').textContent==='3 görsel çevrilemedi');
+ assert.equal(await page.locator('#grantNeededBtn').isVisible(),false,'Joker alan adı bütün siteler için izin istememeli');
+ console.log('PASS Joker içeren görsel adresi için izin istenmez.');
  console.log('PASS Görsel izni yalnızca o sunucunun görsellerini yeniden dener; reddedilen izin mesajı ekranda kalır.');
  // Boşta geçen yenilemeler ekrana hiçbir şey yazmaz.
  await page.evaluate(()=>{window.testProgress={total:2,done:2,errors:[{time:1,message:'Eski hata'}]};});

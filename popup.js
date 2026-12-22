@@ -407,6 +407,7 @@ async function activate() {
   tabUrl = tab.url;
   if (!tabUrl || !pageSupported()) throw Error("Bu sayfada çeviri etkinleştirilemiyor.");
   const { origin, protocol, hostname } = new URL(tabUrl);
+  if (!literalHost(hostname)) throw Error("Bu sayfada çeviri etkinleştirilemiyor.");
   const granted = await chrome.permissions.request({ origins: [protocol + "//" + hostname + "/*"] });
   if (!granted) throw Error("İzin verilmedi. Bu sayfada çeviri başlatılmadı.");
   const origins = (await chrome.storage.local.get(READER_ORIGINS))[READER_ORIGINS] || [];
@@ -424,12 +425,17 @@ async function onActivate() {
 }
 /** "Görsel alan adı için erişim izni gerekli: <köken>" hatalarından izin istenecek kökenler. */
 const grantedOrigins = new Set();
+// Sayfa, görsel adresine "https://*" yazabilir. Joker içeren köken izin deseninde bütün siteler demektir; yalnızca düz alan adı kabul edilir.
+const literalHost = (hostname) => /^(?:[a-z0-9._-]+|\[[0-9a-f:.]+\])$/i.test(hostname);
+function literalOrigin(value) {
+  try { const u = new URL(value); return u.origin === value && literalHost(u.hostname); } catch { return false; }
+}
 let lastErrors = [], grantDenied = false;
 function missingOrigins(errors) {
   const out = new Set();
   for (const e of errors || []) {
     const m = /erişim izni gerekli: (https?:\/\/[^\s/]+)/.exec(e.message || "");
-    if (m && !grantedOrigins.has(m[1])) out.add(m[1]);
+    if (m && !grantedOrigins.has(m[1]) && literalOrigin(m[1])) out.add(m[1]);
   }
   return [...out];
 }
@@ -448,6 +454,7 @@ async function grantImageOrigin() {
   try {
     const u = new URL($("imageOrigin").value);
     if (!["http:", "https:"].includes(u.protocol)) throw Error("HTTP veya HTTPS adresi girin.");
+    if (!literalHost(u.hostname)) throw Error("Tek bir alan adı girin; * kullanılamaz.");
     const granted = await chrome.permissions.request({ origins: [u.origin + "/*"] });
     setText("imageOriginNote", granted ? "İzin verildi. Geçerli sayfayı çevir düğmesiyle yeniden deneyin." : "İzin verilmedi.");
   } catch (e) { setText("imageOriginNote", e instanceof TypeError ? "Geçerli bir adres girin (https:// ile başlamalı)." : e.message); }
