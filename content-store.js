@@ -364,7 +364,14 @@
       this.prefix = 'mangaflow.edits.' + prefix + '.';
       this.chain = Promise.resolve();
     }
-    key(bubble) { return this.prefix + bubble.id; }
+    // Balon kimliğinin sonundaki sıra numarası okuma yönüyle değişebilir. Kayıt bu yüzden görselin kimliği ile balonun
+    // yerine bağlanır; eski sürümün sıra numaralı kayıtları da okunur.
+    key(bubble) {
+      const {x, y, w, h} = bubble.box || {};
+      return [x, y, w, h].every(Number.isFinite)
+        ? this.prefix + bubble.id.replace(/-\d+$/, '') + '@' + [x, y, w, h].map(v => Math.round(v * 1000)).join() : this.oldKey(bubble);
+    }
+    oldKey(bubble) { return this.prefix + bubble.id; }
     write(bubble, value) {
       const record = {[this.key(bubble)]: {text: bubble.text, value}};
       this.chain = this.chain.catch(() => {}).then(() => this.storage.set(record));
@@ -373,12 +380,12 @@
     async load(bubbles) {
       if (!bubbles.length) return new Map();
       await this.chain.catch(() => {});
-      const saved = await this.storage.get(bubbles.map(b => this.key(b)));
+      const saved = await this.storage.get(bubbles.flatMap(b => [this.key(b), this.oldKey(b)]));
       const found = new Map();
       for (const bubble of bubbles) {
-        const row = saved[this.key(bubble)];
-        if (row?.text === bubble.text && typeof row.value === 'string' && row.value.trim())
-          found.set(bubble.id, row.value);
+        const row = [saved[this.key(bubble)], saved[this.oldKey(bubble)]]
+          .find(row => row?.text === bubble.text && typeof row.value === 'string' && row.value.trim());
+        if (row) found.set(bubble.id, row.value);
       }
       return found;
     }
