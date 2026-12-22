@@ -1,3 +1,9 @@
+# Manga Çeviri 0.6.1
+
+- Claude modunda başarısız veya yarım kalan sayfanın engeli bölüm değişince de korunur. Önceden sayfa yenilenmeden başka bölüme geçip geri dönünce aynı sayfa kendiliğinden yeniden gönderiliyor ve ücretlendirilebiliyordu. **Geçerli sayfayı çevir** engeli kaldırır. Diğer motorlarda davranış değişmedi. Bu düzeltmenin henüz otomatik testi yoktur.
+- Menüdeki genel sözlüğe yazılıp kaydedilmemiş terimler, menü kendini yenileyince silinmez.
+- Menü, çoklu sekme ve okuyucu testleri her değişiklikte GitHub'da da çalışır. Takılan test 6 dakikada durur ve kaldığı adımı yazar.
+
 # Manga Çeviri 0.6.0
 
 - Hibrit düzeltmede “No one” gibi olumsuz ifadeler korunur. İşareti değişen sayılar reddedilir. “HP-10” ve “−10 HP” aynı işaretle okunur.

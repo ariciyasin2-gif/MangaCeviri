@@ -6,7 +6,7 @@
 
 > Bu eklentiyi benim direktiflerimle Claude Code geliştirdi.
 
-**Kaynak sürümü 0.6.0.** [Değişiklikler](DEVAM_NOTLARI.md) · [0.6.0 GitHub sürüm sayfası](https://github.com/ariciyasin2-gif/MangaCeviri/releases/tag/v0.6.0)
+**Kaynak sürümü 0.6.1.** [Değişiklikler](DEVAM_NOTLARI.md) · [0.6.1 GitHub sürüm sayfası](https://github.com/ariciyasin2-gif/MangaCeviri/releases/tag/v0.6.1)
 
 | Çeviri motoru | Durum |
 |---|---|
@@ -15,6 +15,11 @@
 | **Hibrit** | OPUS-MT ve yerel TranslateGemma. Ollama ve `translategemma:4b` gerekir. Claude kullanılmaz |
 | TranslateGemma 4B | Deneysel. Ollama ve ~3,3 GB model gerekir; yavaştır |
 | Claude API | İsteğe bağlı. Kendi API anahtarınızla çalışır ve kullanım ücretlidir |
+
+### 0.6.1 ile gelenler
+
+- **Claude maliyeti:** Başarısız veya yarım kalan sayfa, bölüm değiştirip geri dönünce kendiliğinden yeniden gönderilmez. Yeniden denemek için **Geçerli sayfayı çevir** kullanılır.
+- **Genel sözlük:** Menüde yazdığınız ama henüz kaydetmediğiniz terimler, menü kendini yenileyince silinmez.
 
 ### 0.6.0 ile gelenler
 
@@ -82,7 +87,7 @@ Canlı Claude isteği ve gerçek bir manga sitesinde uzun süreli okuma bu sür�
 
 ## Kolay kurulum (Node.js gerekmez)
 
-1. [0.6.0 sürüm sayfasından](https://github.com/ariciyasin2-gif/MangaCeviri/releases/tag/v0.6.0) **`MangaCeviri-0.6.0.zip`** dosyasını indirin. ZIP yaklaşık 384 MB ve PaddleOCR ile OPUS-MT modellerini içerir.
+1. [0.6.1 sürüm sayfasından](https://github.com/ariciyasin2-gif/MangaCeviri/releases/tag/v0.6.1) **`MangaCeviri-0.6.1.zip`** dosyasını indirin. ZIP yaklaşık 384 MB ve PaddleOCR ile OPUS-MT modellerini içerir.
 2. ZIP'e sağ tıklayıp **Tümünü ayıkla** ile bir klasöre çıkartın (ör. `C:\MangaCeviri`). Bu klasörü silmeyin; Chrome eklentiyi oradan çalıştırır.
 3. Chrome'da `chrome://extensions` (Edge'de `edge://extensions`) sayfasını açın, sağ üstten **Geliştirici modu**nu açın.
 4. **Paketlenmemiş öğe yükle**'ye tıklayıp çıkarttığınız, içinde `manifest.json` bulunan klasörü seçin.
@@ -117,7 +122,7 @@ npm run build
 
 `assets:install` paket içi WASM dosyalarını, PP-OCR ve OPUS modellerini hazırlar. Yaklaşık 600 MB veri indirir; kullanılan npm paketleri kilitlidir, indirmeler boyut/SHA-256 kontrolünden geçer. İndirmeler **geliştirme/paket hazırlama** sırasında yapılır. Çalışan eklenti uzaktan JavaScript veya model yüklemez. Node/npm yalnızca geliştirici kurulumunda gerekir.
 
-`dist/MangaCeviri-0.6.0.zip` dosyasını çıkartın. Chrome'da `chrome://extensions`, Edge'de `edge://extensions` sayfasında geliştirici modunu açıp çıkarttığınız, `manifest.json` içeren klasörü **Paketlenmemiş öğe yükle** ile seçin. Manga bölümünde araç çubuğundaki Manga Çeviri simgesinden etkinleştirin.
+`dist/MangaCeviri-0.6.1.zip` dosyasını çıkartın. Chrome'da `chrome://extensions`, Edge'de `edge://extensions` sayfasında geliştirici modunu açıp çıkarttığınız, `manifest.json` içeren klasörü **Paketlenmemiş öğe yükle** ile seçin. Manga bölümünde araç çubuğundaki Manga Çeviri simgesinden etkinleştirin.
 
 **Okuma → Yazı stilini eşleştir** seçeneği OCR satırlarının kalınlığını ve eğimini yaklaşık olarak çeviri kutularına uygular. Ayar mevcut kutuları anında biçimlendirir.
 
