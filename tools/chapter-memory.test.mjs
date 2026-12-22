@@ -121,6 +121,9 @@ test('Okuma yönü balon sırasını değiştirse de düzeltme doğru balonda ka
   assert.equal((await c.load(ltr)).get('img-2'),'Eski sürüm kaydı');
   await c.write(ltr[2],'Yeni');
   assert.equal((await c.load(ltr)).get('img-2'),'Yeni');
+  // OCR güncellenince kutu biraz kayar; düzeltme kaybolmaz.
+  const moved={...ltr[2],box:{x:.104,y:.507,w:.196,h:.098}};
+  assert.equal((await c.load([moved])).get('img-2'),'Yeni');
 });
 test('Yazı tipi ayarı değişince eşleştirilmiş OCR kaydı silinmez',async()=>{
   const cache=new Cache(crypto.randomUUID(),indexedDB);

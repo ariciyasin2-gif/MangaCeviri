@@ -366,26 +366,35 @@
       this.chain = Promise.resolve();
     }
     // Balon kimliğinin sonundaki sıra numarası okuma yönüyle değişebilir. Kayıt bu yüzden görselin kimliği ile balonun
-    // yerine bağlanır; eski sürümün sıra numaralı kayıtları da okunur.
-    key(bubble) {
-      const {x, y, w, h} = bubble.box || {};
-      return [x, y, w, h].every(Number.isFinite)
-        ? this.prefix + bubble.id.replace(/-\d+$/, '') + '@' + [x, y, w, h].map(v => Math.round(v * 1000)).join() : this.oldKey(bubble);
+    // yerine bağlanır. Sıra numaralı kayıt da konumla birlikte tutulur: OCR güncellenip kutular biraz kayınca düzeltme
+    // onunla bulunur. Eski sürümün konumsuz kayıtları olduğu gibi okunur.
+    place(bubble) {
+      const {x, y, w, h} = bubble.box || {}, at = [x, y, w, h];
+      return at.every(Number.isFinite) ? at.map(v => Math.round(v * 1000)) : null;
     }
-    oldKey(bubble) { return this.prefix + bubble.id; }
+    key(bubble) {
+      const at = this.place(bubble);
+      return at ? this.prefix + bubble.id.replace(/-\d+$/, '') + '@' + at.join() : this.orderKey(bubble);
+    }
+    orderKey(bubble) { return this.prefix + bubble.id; }
+    near(row, bubble) {
+      const at = this.place(bubble);
+      return !row?.at || !at || row.at.every((v, i) => Math.abs(v - at[i]) <= 30);
+    }
     write(bubble, value) {
-      const record = {[this.key(bubble)]: {text: bubble.text, value}};
+      const row = {text: bubble.text, value}, at = this.place(bubble);
+      const record = {[this.key(bubble)]: row, [this.orderKey(bubble)]: at ? {...row, at} : row};
       this.chain = this.chain.catch(() => {}).then(() => this.storage.set(record));
       return this.chain;
     }
     async load(bubbles) {
       if (!bubbles.length) return new Map();
       await this.chain.catch(() => {});
-      const saved = await this.storage.get(bubbles.flatMap(b => [this.key(b), this.oldKey(b)]));
+      const saved = await this.storage.get(bubbles.flatMap(b => [this.key(b), this.orderKey(b)]));
       const found = new Map();
       for (const bubble of bubbles) {
-        const row = [saved[this.key(bubble)], saved[this.oldKey(bubble)]]
-          .find(row => row?.text === bubble.text && typeof row.value === 'string' && row.value.trim());
+        const ordered = saved[this.orderKey(bubble)];
+        const row = [saved[this.key(bubble)], this.near(ordered, bubble) ? ordered : undefined].find(row => row?.text === bubble.text && typeof row.value === 'string' && row.value.trim());
         if (row) found.set(bubble.id, row.value);
       }
       return found;
