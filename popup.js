@@ -106,7 +106,7 @@ function renderProgress(status) {
   $("grantNeeded").hidden = !missing.length;
   if (missing.length) $("grantNeededText").textContent = "Görseller " + missing.map((o) => new URL(o).host).join(", ") + " adresinden geliyor; okumak için izin gerekiyor.";
 }
-let currentSeries = '', seriesEdited = false, previewRevision = 0;
+let currentSeries = '', seriesEdited = false, glossaryEdited = false, previewRevision = 0;
 function renderMemory({settings, series}) {
   const {chapterMemory, memoryDepth} = globalThis.MangaFlowTranslation.memoryOptions(settings);
   $('chapterMemory').checked = chapterMemory;
@@ -162,7 +162,8 @@ async function saveSeries() {
 async function saveGlossary() {
   const value = $('glossary').value, problem = globalThis.MangaFlowTranslation.glossaryProblem(value);
   if (problem) { $('glossaryNote').textContent = problem + ' Sözlük kaydedilmedi.'; return; }
-  if (await change({glossary:value})) $('glossaryNote').textContent = value.trim() ? 'Sözlük kaydedildi.' : 'Sözlük temizlendi.';
+  if (await change({glossary:value})) { glossaryEdited = $('glossary').value !== value; } else return;
+  $('glossaryNote').textContent = value.trim() ? 'Sözlük kaydedildi.' : 'Sözlük temizlendi.';
 }
 async function refresh() {
   if (globalEnabled !== true) {
@@ -246,7 +247,7 @@ function renderTranslationSettings(s){
  $('hybridNote').hidden=!hybrid;
  if(!gemmaBusy){$('translationMode').value=s.translationMode;$('gemmaEnabled').checked=gemmaOn;}
  if(active!==$('ollamaEndpoint'))$('ollamaEndpoint').value=s.ollamaEndpoint;
- if(active!==$('glossary'))$('glossary').value=Object.entries(s.glossary||{}).map(([a,b])=>a+' = '+b).join('\n');
+ if(active!==$('glossary')&&!glossaryEdited)$('glossary').value=Object.entries(s.glossary||{}).map(([a,b])=>a+' = '+b).join('\n');
  $('quickPreview').checked=s.quickPreview!==false;$('allowOpusFallback').checked=s.allowOpusFallback;
  $('quickPreview').closest('label').hidden=!gemmaOn||hybrid;
  $('allowOpusFallback').closest('label').hidden=!gemmaOn&&s.translationMode!=='claude';
@@ -420,7 +421,7 @@ async function init() {
   $('seriesGlossary').addEventListener('input',()=>{seriesEdited=true;$('seriesNote').textContent='';});
   $('saveSeries').addEventListener('click',()=>void saveSeries());
   $('saveTranslationContext').addEventListener('click',()=>void saveGlossary());
-  $('glossary').addEventListener('input',()=>{$('glossaryNote').textContent='';});
+  $('glossary').addEventListener('input',()=>{glossaryEdited=true;$('glossaryNote').textContent='';});
   $('quickPreview').addEventListener('change',e=>void change({quickPreview:e.target.checked}));
   $('gemmaEnabled').addEventListener('change',e=>void toggleGemma(e.target.checked));
   $('toggleGemma').addEventListener('click',()=>void toggleGemma(!$('gemmaEnabled').checked));
