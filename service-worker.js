@@ -10,7 +10,8 @@ const ENABLED_KEY = 'mangaflow.enabled';
 const CONTENT_SCRIPTS = ['english-words.js','translation-contract.js','chrome-translator.js','manga-fonts.js','font-matcher.js','overlay-renderer.js','hybrid-translator.js','chapter-memory.js','content-store.js','content.js'];
 const PAUSED = 'Manga Çeviri kapalı.';
 let engineInit;
-const imageDownloads = new Map();
+// Sayfa betiğinin iptal edebildiği işler: requestId → AbortController.
+const requests = new Map();
 let powerChange = Promise.resolve();
 let activeWork = new AbortController();
 
@@ -68,6 +69,13 @@ async function inject(tabId,requested){
   if((requested && requested!==origin)||!await isReader(origin))throw Error('Bu okuma adresi için izin verilmedi.');
   await chrome.scripting.executeScript({target:{tabId},files:CONTENT_SCRIPTS});
 }
+// Yeni Chrome sürümlerinde yerleşik base64 kodlayıcı kullanılır (1,1 MB görselde ~50 ms yerine ~0,5 ms).
+function base64(bytes) {
+  if (bytes.toBase64) return bytes.toBase64();
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i, i + 32768));
+  return btoa(binary);
+}
 const mangaFontAssets = new Map();
 function readMangaFont(name) {
   const font = globalThis.MangaFlowFonts.find(name);
@@ -76,12 +84,7 @@ function readMangaFont(name) {
     const loading = (async () => {
       const response = await fetch(chrome.runtime.getURL('assets/fonts/' + font.file));
       if (!response.ok) throw Error('Paketli yazı tipi okunamadı.');
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      let binary = '';
-      for (let i = 0; i < bytes.length; i += 8192) {
-        binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
-      }
-      return btoa(binary);
+      return base64(new Uint8Array(await response.arrayBuffer()));
     })().catch(error => {
       mangaFontAssets.delete(name);
       throw error;
@@ -101,15 +104,19 @@ chrome.runtime.onMessage.addListener((m,s,reply)=>{
 chrome.runtime.onMessage.addListener((m,s,reply)=>{if(m.target==='engine')return false;
 // Offscreen belgesi uzun OCR sürerken bu mesajı gönderir; mesajın gelmesi servis çalışanını uyanık tutar.
 if(m.type==='engineHeartbeat'){if(s.id===chrome.runtime.id&&s.url===chrome.runtime.getURL('offscreen.html'))reply({ok:true});return false;}
+if(!['setGlobalEnabled','inject','engine','chromeTranslator','imageData','cancelImage','mangaFont'].includes(m.type))return false;
+// İptal, iş açma/kapatma ayarını ya da motor sayfasının açılmasını beklerken de gelebilir. Tutamak bu yüzden istek
+// gelir gelmez kaydedilir; yoksa kaydırılıp geçilen görselin OCR'ı boşuna çalışırdı.
+const cancelled=['engine','chromeTranslator'].includes(m.type)&&m.op==='cancel'||m.type==='cancelImage';
+const controller=new AbortController(),requestId=typeof m.requestId==='string'?m.requestId:null;
+if(cancelled)requests.get(requestId)?.abort(new DOMException('İptal edildi','AbortError'));
+else if(requestId)requests.set(requestId,controller);
 const run=async()=>{
 if(m.type==='setGlobalEnabled'){
   if(s.id!==chrome.runtime.id||s.url?.split(/[?#]/)[0]!==chrome.runtime.getURL('popup/popup.html')||typeof m.enabled!=='boolean')throw Error('Geçersiz açma/kapatma isteği.');
   return setGlobalEnabled(m.enabled);
 }
-if (m.type === 'cancelImage') {
-  imageDownloads.get(m.requestId)?.abort();
-  return {ok: true};
-}
+if (m.type === 'cancelImage') return {ok: true};
 if(m.type==='engine'&&m.op==='cancel'){
   if(!await chrome.offscreen.hasDocument())return {ok:true};
   return chrome.runtime.sendMessage({...m,target:'engine'}).catch(()=>({ok:true}));
@@ -128,48 +135,39 @@ if (m.type === 'engine' && m.op === 'state') {
   if (!await chrome.offscreen.hasDocument()) return {ok: true, result: 'Motorlar ilk görselde yüklenir'};
   return chrome.runtime.sendMessage({target: 'engine', op: 'state'});
 }
-if(m.type==='engine'){await ensureEngine(signal);signal.throwIfAborted();return chrome.runtime.sendMessage({...m,target:'engine'});}
+if(m.type==='engine'){await ensureEngine(signal);signal.throwIfAborted();controller.signal.throwIfAborted();return chrome.runtime.sendMessage({...m,target:'engine'});}
 // Chrome yerleşik çeviri, içerik betiğinde kullanılamazsa eklenti kökenindeki offscreen belgesinde denenir.
 if(m.type==='chromeTranslator'){if(!['availability','translate','cancel'].includes(m.op))throw Error('Bilinmeyen Chrome çeviri işlemi');const requestId=typeof m.requestId==='string'&&m.requestId.length<=64?m.requestId:undefined;
 if(m.op==='cancel'){if(requestId&&await chrome.offscreen.hasDocument())await chrome.runtime.sendMessage({type:m.type,op:'cancel',requestId,target:'chromeTranslator'}).catch(()=>{});return {ok:true};}
-await ensureEngine(signal);signal.throwIfAborted();return chrome.runtime.sendMessage({type:m.type,op:m.op,request:m.request,requestId,target:'chromeTranslator'});}
+await ensureEngine(signal);signal.throwIfAborted();controller.signal.throwIfAborted();return chrome.runtime.sendMessage({type:m.type,op:m.op,request:m.request,requestId,target:'chromeTranslator'});}
 if (m.type === 'imageData') {
   const url = new URL(m.url);
   if (!['https:', 'http:'].includes(url.protocol)) throw Error('Desteklenmeyen görsel adresi');
-  const controller = new AbortController();
-  const requestId = m.requestId || crypto.randomUUID();
-  imageDownloads.set(requestId, controller);
-  try {
-    const allowed = await chrome.permissions.contains({origins: [url.origin + '/*']});
-    if (!allowed) throw Error('Görsel alan adı için erişim izni gerekli: ' + url.origin);
-    const download = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(30000)]);
-    download.throwIfAborted();
-    const response = await fetch(url.href, {credentials: 'omit', signal: download});
-    if (!response.ok) throw Error('Görsel HTTP ' + response.status);
-    const bytes = await globalThis.MangaFlowTranslation.readLimited(response).catch(error => {
-      if (error.tooLarge) controller.abort();
-      throw error;
-    });
-    let binary = '';
-    for (let i = 0; i < bytes.length; i += 32768) {
-      binary += String.fromCharCode(...bytes.subarray(i, i + 32768));
-    }
-    const mime = globalThis.MangaFlowTranslation.imageMime(response.headers.get('content-type'));
-    return {ok: true, result: 'data:' + mime + ';base64,' + btoa(binary)};
-  } finally {
-    if (imageDownloads.get(requestId) === controller) imageDownloads.delete(requestId);
-  }
+  // Sayfadaki "https://*/a.png" izin isteğine dönüşmesin: hata metni, menünün izin istediği metinden farklı olmalı.
+  if (!globalThis.MangaFlowTranslation.literalHost(url)) throw Error('Görsel adresindeki alan adı geçersiz.');
+  const allowed = await chrome.permissions.contains({origins: [url.origin + '/*']});
+  if (!allowed) throw Error('Görsel alan adı için erişim izni gerekli: ' + url.origin);
+  const download = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(30000)]);
+  download.throwIfAborted();
+  const response = await fetch(url.href, {credentials: 'omit', signal: download});
+  if (!response.ok) throw Error('Görsel HTTP ' + response.status);
+  const bytes = await globalThis.MangaFlowTranslation.readLimited(response).catch(error => {
+    if (error.tooLarge) controller.abort();
+    throw error;
+  });
+  const mime = globalThis.MangaFlowTranslation.imageMime(response.headers.get('content-type'));
+  return {ok: true, result: 'data:' + mime + ';base64,' + base64(bytes)};
 }
 return null;
 };
-if(!['setGlobalEnabled','inject','engine','chromeTranslator','imageData','cancelImage','mangaFont'].includes(m.type))return false;run().then(reply).catch(e=>reply({ok:false,error:e.message}));return true;});
+run().then(reply).catch(e=>reply({ok:false,error:e.message})).finally(()=>{if(requests.get(requestId)===controller)requests.delete(requestId);});return true;});
 const READER_ORIGINS='mangaflow.readerOrigins';
 // CDN izni yalnızca dosya okumak içindir. Otomatik etkinleşen siteleri
 // kullanıcının ayrıca kaydettiği okuma adreslerinden oluştur.
 const sitePattern = origin => {
   try {
     const u = new URL(origin);
-    if (u.origin!==origin || !['http:','https:'].includes(u.protocol)) return null;
+    if (u.origin!==origin || !['http:','https:'].includes(u.protocol) || !globalThis.MangaFlowTranslation.literalHost(u)) return null;
     return u.protocol+'//'+u.hostname+'/*';
   } catch { return null; }
 };
@@ -225,6 +223,8 @@ const fromOffscreen=s.url===chrome.runtime.getURL('offscreen.html');
 if(s.id!==chrome.runtime.id||(hybrid ? !(fromOffscreen || (s.tab && m.operation==='describe') || (s.tab && m.type==='hybridCancel')) : !(s.url?.startsWith(chrome.runtime.getURL(''))||(m.type==='clearEngineCache'&&s.tab)))){reply({ok:false,error:'Ollama yalnızca eklenti arayüzünden veya yerel motorundan çağrılabilir.'});return false;}
 const jobKey=hybrid?'hybrid-'+(fromOffscreen?'engine':s.tab.id)+'-'+m.requestId:m.requestId;
 if(m.type==='ollamaCancel'||m.type==='hybridCancel'){ollamaJobs.get(jobKey)?.abort();reply({ok:true});return false;}
+// İptal, ayar ve izin okunurken de gelebilir: tutamak hemen kaydedilir.
+const controller=new AbortController(),id=jobKey||crypto.randomUUID();ollamaJobs.set(id,controller);
 keepAlive((async()=>{if(m.type==='clearEngineCache'){
  if(!s.tab&&s.url?.split(/[?#]/)[0]!==chrome.runtime.getURL('popup/popup.html'))throw Error('Önbellek temizleme yalnızca eklentiden yapılabilir.');
  ollamaClient.clearCache();if(await chrome.offscreen.hasDocument()){const r=await chrome.runtime.sendMessage({target:'engine',op:'clearEngineCache'});if(!r?.ok)throw Error(r?.error||'Yerel motor önbelleği temizlenemedi.');}return {ok:true};
@@ -236,9 +236,8 @@ if(hybrid && o.translationMode!=='hybrid')throw Error('Hibrit mod kapalı.');
 if(!o.ollamaEnabled)throw Error('Ollama bağlantısı kapalı; açık onay olmadan bağlantı kurulmaz.');
 if(m.options&&(m.options.ollamaEndpoint!==o.ollamaEndpoint||m.options.ollamaModel!==o.ollamaModel))throw Error('Ollama ayarları değişti; işlemi yeniden başlatın.');
 const u=new URL(o.ollamaEndpoint);if(!await chrome.permissions.contains({origins:[u.origin+'/*']}))throw Error('Yerel Ollama için eklenti erişim izni verilmedi.');
-const controller=new AbortController(),id=jobKey||crypto.randomUUID();ollamaJobs.set(id,controller);
 const signal=AbortSignal.any([power,controller.signal]);
-try{signal.throwIfAborted();
+signal.throwIfAborted();
 if(hybrid && !['describe','refine','cachedReview'].includes(m.operation))throw Error('Bilinmeyen hibrit işlem.');
 if(hybrid && m.operation==='cachedReview'){
   if(!m.expected || m.expected.model!==o.ollamaModel)throw Error('TranslateGemma modeli değişti.');
@@ -256,8 +255,8 @@ if(hybrid && m.operation==='refine'){
   const result=await pending;
   return {ok:true,result};
 }
-const result=m.type==='ollamaProbe'||m.operation==='describe'?await ollamaClient.describe(o,signal):await ollamaClient.translate(m.request,o,signal,m.expected);return {ok:true,result};}finally{if(ollamaJobs.get(id)===controller)ollamaJobs.delete(id);}
-})()).then(reply).catch(e=>reply({ok:false,error:e.message||String(e)}));return true;});
+const result=m.type==='ollamaProbe'||m.operation==='describe'?await ollamaClient.describe(o,signal):await ollamaClient.translate(m.request,o,signal,m.expected);return {ok:true,result};
+})()).then(reply).catch(e=>reply({ok:false,error:e.message||String(e)})).finally(()=>{if(ollamaJobs.get(id)===controller)ollamaJobs.delete(id);});return true;});
 
 // İsteğe bağlı Claude API çevirisi: anahtar yalnızca burada okunur; içerik betiği yalnızca metin ve balon kırpıntılarını gönderir.
 // Harcama sayacı: her ücretli yanıtın token sayısı sırayla toplanır; eşzamanlı yanıtlar birbirinin kaydını ezmez.
