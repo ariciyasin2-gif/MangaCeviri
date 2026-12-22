@@ -34,24 +34,25 @@ function parseJson(text) {
   return s.slice(a, b + 1);
 }
 // Akışlı (SSE) yanıtı, akışsız yanıtla aynı biçimde bir mesaja çevirir. Akış hata olayıyla biterse ya da
-// message_delta gelmeden koparsa `error` doldurulur; o ana kadarki kullanım yine de bildirilir.
-async function readStream(response, onActivity = () => {}) {
-  const message = { content: [], stop_reason: null, usage: {} };
+// message_delta gelmeden koparsa `error` doldurulur. Kullanım `message` içinde birikir; okuma hata verse de çağıran onu bildirebilir.
+async function readStream(response, message, onActivity = () => {}) {
+  // message_delta bazı alanları null gönderebilir; null, message_start'taki giriş token sayısını silmemeli.
+  const addUsage = usage => { for (const [k, v] of Object.entries(usage || {})) if (v != null) message.usage[k] = v; };
   let text = '', data = [], error = null;
   const event = () => {
     if (!data.length) return;
     const raw = data.join('\n'); data = [];
     let e; try { e = JSON.parse(raw); } catch { throw Error('Claude geçerli yanıt döndürmedi.'); }
-    if (e.type === 'message_start') Object.assign(message.usage, e.message?.usage);
+    if (e.type === 'message_start') addUsage(e.message?.usage);
     else if (e.type === 'content_block_delta' && e.delta?.type === 'text_delta') text += String(e.delta.text || '');
-    else if (e.type === 'message_delta') { if (e.delta?.stop_reason) message.stop_reason = e.delta.stop_reason; Object.assign(message.usage, e.usage); }
+    else if (e.type === 'message_delta') { if (e.delta?.stop_reason) message.stop_reason = e.delta.stop_reason; addUsage(e.usage); }
     else if (e.type === 'error') error = { type: e.error?.type || '', message: String(e.error?.message || 'akış hatası') };
   };
   await readLines(response, line => { onActivity(); if (line === '') event(); else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, '')); }, 4 * 1024 * 1024, 'Claude yanıtı güvenli boyut sınırını aştı.');
   event();
   if (text) message.content = [{ type: 'text', text }];
   if (!error && !message.stop_reason) error = { type: '', message: 'yanıt tamamlanmadan bağlantı kesildi' };
-  return { message, error };
+  return error;
 }
 function friendly(status, message) {
   if (status === 401) return 'Claude API anahtarı geçersiz. Anahtarı console.anthropic.com adresinden kontrol edin.';
@@ -89,20 +90,24 @@ export class ClaudeClient {
       }
       const idle = () => arm(IDLE_MS, 'Claude yanıtı ' + Math.round(IDLE_MS / 1000) + ' saniyedir ilerlemiyor.');
       idle();
-      let json, streamError = null;
+      let json = null, streamError = null;
+      // Kesilen veya reddedilen yanıt da ücretlendirilir; kullanım hata kontrolünden önce bildirilir.
+      const report = () => { if (json?.usage && Object.keys(json.usage).length && this.onUsage) { try { this.onUsage(body.model, json.usage); } catch {} } };
       try {
-        if (response.ok && /text\/event-stream/i.test(response.headers.get('content-type') || '')) ({ message: json, error: streamError } = await readStream(response, idle));
-        else {
+        if (response.ok && /text\/event-stream/i.test(response.headers.get('content-type') || '')) {
+          json = { content: [], stop_reason: null, usage: {} };
+          streamError = await readStream(response, json, idle);
+        } else {
           const text = await response.text();
           try { json = JSON.parse(text); } catch { json = null; }
-          if (!response.ok) { const e = Error(friendly(response.status, json?.error?.message || text.slice(0, 200))); e.status = response.status; e.detail = json?.error?.message || ''; throw e; }
+          if (!response.ok) { const e = Error(friendly(response.status, json?.error?.message || text.slice(0, 200))); e.status = response.status; e.type = json?.error?.type; e.detail = json?.error?.message || ''; json = null; throw e; }
           if (!json) throw Error('Claude geçerli yanıt döndürmedi.');
         }
       } catch (e) {
+        report(); // İptal, sessizlik sınırı veya kopan ağ: sunucunun o ana kadar bildirdiği tokenlar yine sayılır.
         throw failed() || e;
       }
-      // Kesilen veya reddedilen yanıt da ücretlendirilir; kullanım hata kontrolünden önce bildirilir.
-      if (json.usage && Object.keys(json.usage).length && this.onUsage) { try { this.onUsage(body.model, json.usage); } catch {} }
+      report();
       if (streamError) throw Error(/overloaded/.test(streamError.type) ? friendly(529, streamError.message) : 'Claude yanıtı yarıda kesildi: ' + streamError.message.slice(0, 200));
       if (json.stop_reason === 'refusal') throw Error('Claude bu görseli çevirmeyi reddetti.');
       if (json.stop_reason === 'max_tokens') throw Error('Claude çevirisi tamamlanmadan kesildi.');
@@ -125,8 +130,9 @@ export class ClaudeClient {
     const body = this.body(model, request, content);
     try { json = await this.call(key, body, signal); }
     catch (e) {
-      // Yapılandırılmış çıktıyı desteklemeyen modelde bir kez biçimsiz denenir; JSON metinden ayıklanır.
-      if (e.status !== 400 || !body.output_config || !/format|schema|output_config/i.test(e.detail)) throw e;
+      // Yalnızca API'nin output_config alanını reddettiği 400'de bir kez biçimsiz denenir; JSON metinden ayıklanır. 400 yanıtında
+      // model hiç çalışmamıştır, yani kabul edilmiş ücretli istek yinelenmez. Başka bir 400 ("image format", bakiye) yeniden gönderilmez.
+      if (e.status !== 400 || e.type !== 'invalid_request_error' || !body.output_config || !/\boutput_config\b|\bjson_schema\b|\bstructured outputs?\b|^schema is too complex/i.test(e.detail)) throw e;
       signal?.throwIfAborted();
       if (keyStillCurrent && !await keyStillCurrent()) throw Error('Claude anahtarı değişti.');
       signal?.throwIfAborted();

@@ -23,7 +23,7 @@ test('Claude sınaması boş/geçersiz çeviriyi başarı olarak sunmaz',async()
 
 test('Desteklenmeyen output_config en fazla bir kez, aynı hatalı parametre olmadan denenir',async()=>{
  const calls=[];
- const c=new ClaudeClient(async(_url,init)=>{const b=JSON.parse(init.body);calls.push(b);return b.output_config?Response.json({error:{message:'output_config: unsupported field effort'}},{status:400}):response([{id:'1',text:'Nereye gidiyorsun?'}]);});
+ const c=new ClaudeClient(async(_url,init)=>{const b=JSON.parse(init.body);calls.push(b);return b.output_config?Response.json({error:{type:'invalid_request_error',message:'output_config: unsupported field effort'}},{status:400}):response([{id:'1',text:'Nereye gidiyorsun?'}]);});
  const r=await c.translate('test-credential',model,request);
  assert.equal(r.translations[0],'Nereye gidiyorsun?');assert.equal(calls.length,2);assert.equal(calls[1].output_config,undefined);
 });
@@ -132,8 +132,35 @@ test('Anahtar değişmişse şema hatasından sonra ikinci çağrı yapılmaz',a
   let calls=0;
   const c=new ClaudeClient(async()=>{
     calls++;
-    return Response.json({error:{message:'unsupported output_config'}},{status:400});
+    return Response.json({error:{type:'invalid_request_error',message:'unsupported output_config'}},{status:400});
   });
   await assert.rejects(c.translate('fixture',model,request,{},undefined,async()=>false),/anahtarı değişti/);
   assert.equal(calls,1);
+});
+
+test('Kaynağı output_config olmayan 400 hatasında ücretli içerik yeniden gönderilmez',async()=>{
+  for(const error of [{type:'invalid_request_error',message:'messages.0.content.2.image.source: Could not process image format'},
+    {type:'invalid_request_error',message:'Your credit balance is too low'},{type:'billing_error',message:'output_config'},{message:'output_config'}]){
+    let calls=0;
+    const c=new ClaudeClient(async()=>{calls++;return Response.json({error},{status:400});});
+    await assert.rejects(c.translate('fixture',model,request));
+    assert.equal(calls,1,error.message);
+  }
+});
+
+test('Akış kullanımı null alanla silinmez; iptal edilen akışın giriş tokenları da sayılır',async()=>{
+  const text=JSON.stringify({translations:[{id:'1',text:'Nereye gidiyorsun?'}]}),seen=[];
+  const start={type:'message_start',message:{usage:{input_tokens:900,output_tokens:1}}};
+  const full=new ClaudeClient(async()=>sse([start,{type:'content_block_delta',delta:{type:'text_delta',text}},
+    {type:'message_delta',delta:{stop_reason:'end_turn'},usage:{input_tokens:null,cache_read_input_tokens:null,output_tokens:12}}]),(_m,u)=>seen.push(u));
+  assert.equal((await full.translate('fixture',model,request)).metrics.inputTokens,900);
+  assert.deepEqual(seen.pop(),{input_tokens:900,output_tokens:12});
+  const user=new AbortController();
+  const hang=new ClaudeClient(async(_u,init)=>new Response(new ReadableStream({start(c){
+    init.signal.addEventListener('abort',()=>c.error(init.signal.reason));
+    c.enqueue(new TextEncoder().encode('data: '+JSON.stringify(start)+'\n\n'));
+  }}),{headers:{'content-type':'text/event-stream'}}),(_m,u)=>seen.push(u));
+  setTimeout(()=>user.abort(),20);
+  await assert.rejects(hang.translate('fixture',model,request,{},user.signal),{name:'AbortError'});
+  assert.deepEqual(seen,[{input_tokens:900,output_tokens:1}]);
 });
