@@ -196,7 +196,7 @@
   // Ünlüyle başlayan ekten önce son ünsüz yumuşar ("kitap" → "kitabı", "Kılıç" → "Kılıcı", "renk" → "rengi") veya dar ünlü düşer ("şehir" → "şehri").
   const SOFT = { p: "b", ç: "c", t: "d", k: "ğ", g: "ğ" }, HARD = { b: "p", c: "ç", d: "t", ğ: "k" };
   // Terimden sonra gelebilecek tek ek (çoğul, iyelik, hâl, ek-fiil, yapım ve fiil çekimi); en uzunu 5 harftir.
-  const SUFFIX = /^(?:l[ae]r|[ysnş]?[ıiuü]|[yn]?[ae]|(?:y?l|c|ç|y?s|m)[ae]|n?[dt][ae]n?|n?[ıiuü]n|[ıiuü]?[mn](?:[ıiuü]z)?|l[ıiuü][kğ]?|s[ıiuü][zn]|[cç][ıiuü][kğ]?|y?[dt][ıiuü][rkmn]?|y?m[ıiuü]ş|ki|yken|y[ıiuü][mz]|[ıiuü]?yor|m[ae][kz]|y?[ae]c[ae][kğ]|[ae]r|[ıiuü][rplkğ]|y?[ae]n)$/, SUFFIX_MAX = 5, ENDING_MAX = 24;
+  const SUFFIX = /^(?:l[ae]r|[ysnş]?[ıiuü]|[yn]?[ae]|(?:y?l|c|ç|y?s|m)[ae]|n?[dt][ae]n?|n?[ıiuü]n|[ıiuü]?[mn](?:[ıiuü]z)?|l[ıiuü][kğ]?|s[ıiuü][zn]|[cç][ıiuü][kğ]?|y?[dt][ıiuü][rkmn]?|y?m[ıiuü]ş|ki|y?ken|y?[ıiuü][mz]|l[ae]ş|[ıiuü]?yor|m[ae][kz]|y?[ae]c[ae][kğ]|[ae]r|[ıiuü][rplkğ]|y?[ae]n)$/, SUFFIX_MAX = 5, ENDING_MAX = 24;
   /** Terimden sonraki harfler yalnızca art arda eklerden mi oluşuyor? Ekler birbirinin parçası olabildiği için ("ını" = "ı"+"nı" = "ın"+"ı")
    *  tek bir "(…)+" ifadesi üstel sürede çalışırdı; burada ulaşılabilen konumlar soldan sağa bir kez işaretlenir. */
   function isEnding(run) {

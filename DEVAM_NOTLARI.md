@@ -2,6 +2,8 @@
 
 - **Menü** baştan tasarlandı: durum balonu, tek motor seçici, dört katlanır bölüm, koyu ve açık tema, AA kontrast. Claude, hibrit ve TranslateGemma ayrı bir onay düğmesiyle başlar. Silme işlemleri yerinde ikinci kez sorulur. Başarısız görseller ilerleme sayılmaz.
 - **Claude ücret güvenliği:** gönderilen her ücretli istek bu sekmede kaydedilir. Sonucu alınamayan veya hatalı istek yalnızca **Geçerli sayfayı çevir** ile yeniden gönderilir. OPUS izni, okuma yönü, bölüm veya görsel izni değişikliği isteği yinelemez. Önbellek okunamazsa ücretli istek gönderilmez. Kayıt sayfa belleğindedir: sayfa tamamen yenilenirse başarısız sayfa yeniden gönderilebilir.
+- Bir balonu elle düzeltmek sayfanın kalanını yeniden ücretlendirmez.
+- Otomatik çeviri kapalıyken **Görsel sunucusuna izin ver ve çevir** düğmesi, izin verilen görselleri çevirir.
 - Model, sözlük veya motor bilerek değiştirilirse görünen sayfalar yeni seçimle yeniden çevrilir ve ücretlendirilir.
 - **Çeviri:** eksik 597 manga kelimesi sözlüğe eklendi ("YOU BRAT!" artık çevrilir). "GIVE JINWOO…" gibi cümlelerde fiil ada katılmaz. İmza sayfasındaki takma adlar çevrilmez. Sözlük terimi yalnızca kelime başında ve Türkçe ekleriyle kabul edilir. Metni artık farklı hazırlanan eski kayıtlar bir kez yeniden çevrilir; Claude'da bu ücretlidir.
 - **Çizim:** ölçme ve yazma ayrıldı, yazı genişlikleri saklanıyor. 80 görsellik yapay sayfada boyut değişiminde kare süresi 12–35 ms'den 5–8 ms'ye, balon başına font eşleştirme 40–49 ms'den 21–25 ms'ye indi. Düz kaydırmada ölçülebilir kazanç yok.

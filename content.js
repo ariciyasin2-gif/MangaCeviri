@@ -811,11 +811,11 @@
         if(description.engine.id==='hybrid' && globalThis.MangaFlowHybrid.needsPrior(request))request.previous=previous.slice(-3);
       }
       const claude=description.engine.id==='claude',paidId=claude ? await this.paidId(description.engine,request) : null;
-      const identity=await Contract.storageIdentity(description.engine,request);let r=claude ? await this.cachedPaid(identity,description.engine.version) : await cache.get('tr',identity,description.engine.version);
+      const identity=await Contract.storageIdentity(description.engine,request);let r=claude ? await this.cachedPaid(identity,description.engine.version,paidJob?.manual) : await cache.get('tr',identity,description.engine.version);
       if(signal)abortIfNeeded(signal);
       if(!r){if(contextCurrent && !contextCurrent())throw new ClaudeMemoryChanged();
         try{r=await translator.translate(request,signal,description.engine,{memory,onStart:()=>paidJob?.start(paidId)});}
-        catch(e){if((e instanceof ClaudeMemoryChanged && e.memory)||(e instanceof ClaudeCredentialError && !e.stale))paidJob?.unsent(paidId);throw e;}
+        catch(e){if((e instanceof ClaudeMemoryChanged && e.memory)||e instanceof ClaudeCredentialError)paidJob?.unsent(paidId);throw e;}
         if(signal)abortIfNeeded(signal);Contract.validate(r.translations,request);if(r.engine.id==='claude')paidJob?.settle(paidId);if(!r.skipCache)await cache.put('tr',await Contract.storageIdentity(r.engine,request),r,r.engine.version);}
       return { parts:Contract.splitTranslation(r.translations[0],texts), engine:r.engine.id };}
     async download(url, signal) {
@@ -939,8 +939,9 @@
         const creditRows = Contract.creditFlags(bubbles.map(b=>b.text));
         const credits = new Set(bubbles.filter((b,i)=>creditRows[i] && !edits.has(b.id)).map(b=>b.id));
         const saved = b => edits.has(b.id) ? {...b, tr:edits.get(b.id), issue:null, edited:true} : credits.has(b.id) ? {...b, tr:null, issue:null, credit:true} : b;
-        const groups = Contract.continuationGroups(bubbles).map(g=>g.filter(i=>!credits.has(bubbles[i].id))).filter(g=>g.some(i=>!edits.has(bubbles[i].id)));
-        if (!groups.length) {
+        // Elle düzeltilen balon da listede kalır: çıkarılsaydı sayfanın kimliği değişir, ücreti ödenmiş çeviri bulunamaz ve sayfa yeniden gönderilirdi.
+        const groups = Contract.continuationGroups(bubbles).map(g=>g.filter(i=>!creditRows[i])).filter(g=>g.length);
+        if (groups.every(g=>g.every(i=>edits.has(bubbles[i].id)))) {
           this.deps.onTiming?.({...timing,totalMs:performance.now()-timing.started});
           return bubbles.map(saved);
         }
@@ -1069,7 +1070,7 @@
           } catch (e) {
             if (e instanceof ClaudeDeferred && progress) progress.deferred=true;
             // Servis çalışanı bu iki durumda isteği göndermemiş ya da sunucu anahtarı ücretsiz reddetmiştir.
-            if ((e instanceof ClaudeMemoryChanged && e.memory) || (e instanceof ClaudeCredentialError && !e.stale)) paidJob?.unsent(paidId);
+            if ((e instanceof ClaudeMemoryChanged && e.memory) || e instanceof ClaudeCredentialError) paidJob?.unsent(paidId);
             if (e instanceof ClaudeHeld && savedBatch) {
               // Yarım kalan sayfanın gelen satırları gösterilir; eksikleri yalnızca elle istenir.
               response=savedBatch;
@@ -1246,6 +1247,7 @@
     function paidLedger(manual) {
       const prior = new Set();
       return {
+        manual,
         start(id) {
           const allowed = manual && !manualSent.has(id);
           if (held.has(id) && !allowed) throw new ClaudeHeld();
@@ -1748,11 +1750,15 @@
           // Menüde görsel sunucusu izni verilince: yalnızca bu sunuculardan okunamayan görseller yeniden denenir.
           case "mt:retry-image-origins": {
             if (!Array.isArray(msg.origins) || !msg.origins.every(o => typeof o === 'string')) throw Error('Geçersiz görsel sunucusu listesi.');
-            const origins = new Set(msg.origins);
+            const origins = new Set(msg.origins), reopened = new Set();
             for (const [key, origin] of [...deniedOrigins]) {
               if (!origins.has(origin)) continue;
               for (const list of [deniedOrigins, permanentKeys, attempts, retryAfter]) list.delete(key);
+              reopened.add(key);
             }
+            // Otomatik çeviri kapalıyken kuyruk yalnızca elle istenen görselleri alır; bu düğme de o görseller için elle istektir.
+            if (!settings.autoTranslate) for (const [img, state] of watcher.states)
+              if (reopened.has(state.key) && inChapter(img)) (manualRun ??= new WeakMap()).set(img, img.currentSrc || img.src);
             for (let i = errors.length - 1; i >= 0; i--)
               if ([...origins].some(origin => errors[i].message.endsWith('erişim izni gerekli: ' + origin))) errors.splice(i, 1);
             feedQueue();

@@ -212,7 +212,7 @@ function renderEngine() {
   // Koşullar seçim anında vurguludur; onaydan sonra sade durur.
   $("claudeFacts").classList.toggle("calm", s.translationMode === "claude" && !pending);
   show("memoryFact", s.chapterMemory === true);
-  show("removeClaude", claudeKeySaved);
+  show("removeClaude", claudeKeySaved && !document.querySelector("#removeClaude + .confirm"));
   show("gemmaBox", gemma);
   showRow("quickPreview", mode === "ollama");
   showRow("allowOpusFallback", gemma || claude);
@@ -226,6 +226,11 @@ function renderEngine() {
     ? "Şu an " + current + " kullanılıyor. Yeni model onayınızı bekliyor." : "Şu an " + current + " kullanılıyor. " + waiting);
   show("applyEngine", pending && (!claude || claudeKeySaved));
   disable("applyEngine", engineBusy);
+  // Ücret uyarısı yalnızca Claude düğmesinde okunur.
+  if (claude !== $("applyEngine").hasAttribute("aria-describedby")) {
+    if (claude) $("applyEngine").setAttribute("aria-describedby", "claudeFacts");
+    else $("applyEngine").removeAttribute("aria-describedby");
+  }
   setText("applyEngine", engineBusy ? "Kontrol ediliyor…" : claude
     ? s.translationMode === "claude" ? "Ücretli çeviride " + MODEL_NAMES[$("claudeModel").value] + " kullan" : "Ücretli Claude çevirisine geç"
     : s.translationMode === mode ? "Ollama’ya bağlan" : ENGINE_NAMES[mode] + (mode === "hybrid" ? " moda geç" : " motoruna geç"));
@@ -654,7 +659,7 @@ function confirmInline(id, { text, yes, run }) {
     const close = () => {
       const focused = box.contains(document.activeElement) || document.activeElement === document.body;
       box.remove();
-      button.hidden = false;
+      button.hidden = id === "removeClaude" && !claudeKeySaved;
       if (focused) (button.disabled || !button.offsetParent ? button.closest(".section").querySelector("summary") : button).focus();
     };
     cancel.addEventListener("click", close);

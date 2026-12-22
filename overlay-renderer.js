@@ -774,6 +774,8 @@
         } else t.textContent = before;
         const current = this.layers.get(img), l = current?.el === d.parentElement ? current : undefined;
         if (l?.next) { const next = l.next; l.next = null; this.render(l.img, next); }
+        // Düzenleme sürerken görüş alanından çıkan sayfanın yazıları açıkta kalmaz.
+        else if (l && this.io && !this.visible.has(img)) this.show(l, false);
         else if (l) { l.lastW = -1; this.position(l); }
       };
       const key = (e) => { e.stopPropagation(); if (e.key === "Escape") { e.preventDefault(); finish(false); } else if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); finish(true); } };

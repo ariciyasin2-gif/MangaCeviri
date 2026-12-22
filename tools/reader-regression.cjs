@@ -348,6 +348,20 @@ async function checkOverlayLayout(browser) {
   await aligned(page, 'Tam ekrandan çıkış', '#p', 'r => [r.left + 200, r.top + 150]');
   await page.close();
 
+  page = await open('<div id=slide><img id=p style="display:block;width:400px;height:300px"></div>');
+  await page.evaluate(() => place('#p', 400, 300, [[.4, .4, .2, .2, 'Evet']]));
+  await page.evaluate(() => {
+    R.layers.get(document.querySelector('#p')).spans[0].dispatchEvent(new MouseEvent('dblclick', {bubbles: true}));
+    document.querySelector('#slide').style.transform = 'translateX(-5000px)';
+  });
+  await page.waitForFunction(() => !R.visible.has(document.querySelector('#p')));
+  assert.equal(await page.evaluate(() => {
+    const l = R.layers.get(document.querySelector('#p'));
+    l.spans[0].firstChild.blur();
+    return l.el.style.display;
+  }), 'none', 'Düzenleme bitince kayan sayfanın yazısı açıkta kaldı');
+  await page.close();
+
   page = await open('<img id=p style="display:block;width:600px;height:600px">');
   await page.emulateMedia({reducedMotion: 'reduce'});
   const editing = await page.evaluate(async () => {
@@ -426,6 +440,30 @@ async function checkPaidRequests({browser,worker,site}) {
   console.log('PASS Başarısız ya da yarım Claude sayfası bölüm değiştirip dönünce yeniden gönderilmez, elle çeviri gönderir.');
 
   await setSettings({chapterMemory:false,allowOpusFallback:false});
+  {
+    // İki balonlu, ücreti ödenmiş sayfada bir balon düzeltilir: kalan balon için yeni istek gitmemeli.
+    const {page,send,status,go}=await open('/comics/partial-off/chapter/1');
+    await until('Sayfa çevrilmedi',async()=>(await status()).done===1);
+    const before=await calls();
+    await page.locator('#mangaflow-root > div > div').first().dispatchEvent('dblclick');
+    const editor=page.locator('#mangaflow-root [contenteditable=true], #mangaflow-root [contenteditable=plaintext-only]').first();
+    await editor.fill('Elle yazılan');
+    await editor.press('Enter');
+    await go('/comics/partial-off/chapter/2');
+    await until('Sonraki bölüm açılmadı',async()=>(await status()).done===1);
+    const settled=await calls();
+    await go('/comics/partial-off/chapter/1');
+    await page.getByText('Elle yazılan',{exact:true}).waitFor({timeout:8000});
+    await expectQuiet(page,settled,'Balon düzeltilince sayfanın kalanı yeniden ücretlendirildi.');
+    assert.equal(await page.locator('#mangaflow-root > div > div').count(),2);
+    assert.ok(settled-before<=1);
+    await page.goto(site+'/comics/partial-off/chapter/1');
+    await page.getByText('Elle yazılan',{exact:true}).waitFor({timeout:8000});
+    await expectQuiet(page,settled,'Düzeltilmiş sayfa yenilenince yeniden ücretlendirildi.');
+    assert.ok((await send({type:'clearCorrections'})).ok);
+    await page.close();
+    console.log('PASS Bir balonu elle düzeltmek sayfanın kalanını yeniden ücretlendirmez.');
+  }
   {
     // İstek sürerken ayar değişir: sunucu işlemiş olabilir, istek kendiliğinden ikinci kez gitmemeli.
     await fixture({fixtureHold:true,fixtureAborted:false});
@@ -562,6 +600,18 @@ async function checkPaidRequests({browser,worker,site}) {
     await expectQuiet(page,before+1,'Görsel izni, başarısız Claude sayfasını yeniden gönderdi.');
     assert.equal((await status()).failed,1);
     assert.equal((await send({type:'mt:retry-image-origins',origins:'x'})).ok,false);
+    // Otomatik çeviri kapatılınca da aynı düğme izin verilen görseli çevirir.
+    siteState.cors=false;
+    await page.evaluate(src=>{const img=new Image(800,600);img.src=src;document.body.prepend(img);},cdn+'/cdn-manual.png');
+    await until('İkinci izin hatası oluşmadı',async()=>(await status()).errors?.some(e=>e.message.includes('erişim izni gerekli: '+cdn)));
+    await setSettings({autoTranslate:false});
+    await until('Otomatik çeviri kapanmadı',async()=>(await status()).settings?.autoTranslate===false);
+    siteState.cors=true;
+    const manualBefore=await calls();
+    await send({type:'mt:retry-image-origins',origins:[cdn]});
+    await until('Otomatik çeviri kapalıyken izin verilen görsel çevrilmedi',async()=>await calls()===manualBefore+1);
+    await expectQuiet(page,manualBefore+1,'İzin, ilgisiz görselleri de gönderdi.');
+    await setSettings({autoTranslate:true});
     siteState.cors=false;
     await page.close();
     console.log('PASS Görsel sunucusu izni yalnızca o sunucunun görsellerini yeniden dener.');

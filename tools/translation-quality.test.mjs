@@ -163,7 +163,8 @@ test('Yalnızca addan oluşan balon aynen dönünce eksik sayılmaz; İngilizce 
 
 test('Sözlük terimi başka kelimenin içinde sayılmaz, Türkçe ekler sayılır', () => {
   const yes = [['Hana gittik.', 'Han'], ['Han’ı gördüm.', 'Han'], ['Avcılardan kaçtı.', 'Avcı'], ['Avcıydı.', 'Avcı'], ['Büyücülükten bıktım.', 'Büyücü'], ['Loncasındakiler', 'Lonca'],
-    ['Yükseliyor!', 'Yüksel'], ['Kralımızdı.', 'kral'], ['Seviye 5\'e çıktı.', 'Seviye 5'], ['Rolü aldı.', 'rol'], ['Kitabı ver.', 'kitap']];
+    ['Yükseliyor!', 'Yüksel'], ['Kralımızdı.', 'kral'], ['Seviye 5\'e çıktı.', 'Seviye 5'], ['Rolü aldı.', 'rol'], ['Kitabı ver.', 'kitap'],
+    ['Biz avcılarız!', 'Avcı'], ['Biz Gölge Askerleriz!', 'Gölge Asker'], ['Kralken güçlüydü.', 'kral'], ['Canavarlaştı!', 'canavar']];
   const no = [['Şahane bir gün.', 'Han'], ['Bir hane var.', 'Han'], ['Hangi yol?', 'Han'], ['Hançeri al.', 'Han'], ['Başavcı geldi.', 'Avcı'], ['Seviye 50', 'Seviye 5'], ['Manastır orada.', 'mana']];
   for (const [text, term] of yes) assert.equal(hasTerm(text, term), true, text);
   for (const [text, term] of no) assert.equal(hasTerm(text, term), false, text);
