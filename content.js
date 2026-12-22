@@ -936,7 +936,8 @@
         }) || new Map();
         abortIfNeeded(signal);
         // İmza ve site adresi balonları çevrilmez, özgün hâliyle kalır; ücretli isteğe de girmez.
-        const credits = new Set(bubbles.filter(b=>!edits.has(b.id) && Contract.isCredit(b.text)).map(b=>b.id));
+        const creditRows = Contract.creditFlags(bubbles.map(b=>b.text));
+        const credits = new Set(bubbles.filter((b,i)=>creditRows[i] && !edits.has(b.id)).map(b=>b.id));
         const saved = b => edits.has(b.id) ? {...b, tr:edits.get(b.id), issue:null, edited:true} : credits.has(b.id) ? {...b, tr:null, issue:null, credit:true} : b;
         const groups = Contract.continuationGroups(bubbles).map(g=>g.filter(i=>!credits.has(bubbles[i].id))).filter(g=>g.some(i=>!edits.has(bubbles[i].id)));
         if (!groups.length) {

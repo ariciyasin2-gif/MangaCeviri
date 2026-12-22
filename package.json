@@ -1,6 +1,6 @@
 {
   "name": "mangaflow",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
   "description": "PaddleOCR ile İngilizce manga metinlerini okuyup yerel olarak Türkçeye çeviren Manifest V3 eklentisi",

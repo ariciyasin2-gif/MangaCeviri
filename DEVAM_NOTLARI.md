@@ -1,6 +1,15 @@
-# Manga Çeviri 0.6.1
+# Manga Çeviri 0.7.0
 
-- Claude modunda başarısız veya yarım kalan sayfanın engeli bölüm değişince de korunur. Önceden sayfa yenilenmeden başka bölüme geçip geri dönünce aynı sayfa kendiliğinden yeniden gönderiliyor ve ücretlendirilebiliyordu. **Geçerli sayfayı çevir** engeli kaldırır. Diğer motorlarda davranış değişmedi. Bu düzeltmenin henüz otomatik testi yoktur.
+- **Menü** baştan tasarlandı: durum balonu, tek motor seçici, dört katlanır bölüm, koyu ve açık tema, AA kontrast. Claude, hibrit ve TranslateGemma ayrı bir onay düğmesiyle başlar. Silme işlemleri yerinde ikinci kez sorulur. Başarısız görseller ilerleme sayılmaz.
+- **Claude ücret güvenliği:** gönderilen her ücretli istek bu sekmede kaydedilir. Sonucu alınamayan veya hatalı istek yalnızca **Geçerli sayfayı çevir** ile yeniden gönderilir. OPUS izni, okuma yönü, bölüm veya görsel izni değişikliği isteği yinelemez. Önbellek okunamazsa ücretli istek gönderilmez. Kayıt sayfa belleğindedir: sayfa tamamen yenilenirse başarısız sayfa yeniden gönderilebilir.
+- Model, sözlük veya motor bilerek değiştirilirse görünen sayfalar yeni seçimle yeniden çevrilir ve ücretlendirilir.
+- **Çeviri:** eksik 597 manga kelimesi sözlüğe eklendi ("YOU BRAT!" artık çevrilir). "GIVE JINWOO…" gibi cümlelerde fiil ada katılmaz. İmza sayfasındaki takma adlar çevrilmez. Sözlük terimi yalnızca kelime başında ve Türkçe ekleriyle kabul edilir. Metni artık farklı hazırlanan eski kayıtlar bir kez yeniden çevrilir; Claude'da bu ücretlidir.
+- **Çizim:** ölçme ve yazma ayrıldı, yazı genişlikleri saklanıyor. 80 görsellik yapay sayfada boyut değişiminde kare süresi 12–35 ms'den 5–8 ms'ye, balon başına font eşleştirme 40–49 ms'den 21–25 ms'ye indi. Düz kaydırmada ölçülebilir kazanç yok.
+- **OCR:** JavaScript bölümü iki gerçek sayfada yaklaşık yarıya indi, okunan metin aynı kaldı. Sürenin çoğu model hesabı olduğu için toplam sürede kanıtlanmış bir kazanç yok.
+- Gizlenen, kayan ve tam ekrandaki sayfalarda çeviri kutuları doğru yerde durur. Yalnızca `<source>` adresini değiştiren tembel yükleyiciler desteklenir. İçeriği değişen "yazı yok" görseli yeniden okunur.
+- Elle düzeltmeler sıra numarası yerine balonun konumuna bağlanır. Eski düzeltmeler okunmaya devam eder.
+- Kuyrukta iptal edilen işler yer tutmaz. Motor açılırken gelen iptal kaybolmaz.
+- **Güvenlik:** `https://*` gibi joker içeren görsel adresleri site izni isteğine dönüşemez.
 - Menüdeki genel sözlüğe yazılıp kaydedilmemiş terimler, menü kendini yenileyince silinmez.
 - Menü, çoklu sekme ve okuyucu testleri her değişiklikte GitHub'da da çalışır. Takılan test 6 dakikada durur ve kaldığı adımı yazar.
 

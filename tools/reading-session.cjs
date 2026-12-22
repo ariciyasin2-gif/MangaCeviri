@@ -41,7 +41,7 @@ async function run(){
         const data='data:image/'+(file.endsWith('.png')?'png':'webp')+';base64,'+(await fs.readFile(file)).toString('base64');
         const ocr=await invoke('ocr',{data});
         // Eklenti gibi: imza ve site adresi satırları çevirmene gönderilmez.
-        const found=scope.extract(ocr.lines),rows=found.filter(b=>!scope.MangaFlowTranslation.isCredit(b.text));credits+=found.length-rows.length;
+        const found=scope.extract(ocr.lines),flags=scope.MangaFlowTranslation.creditFlags(found.map(b=>b.text)),rows=found.filter((b,i)=>!flags[i]);credits+=found.length-rows.length;
         lines+=ocr.lines.length;groups+=found.length;
         for(let j=0;j<rows.length;j+=6){
           const balloons=rows.slice(j,j+6).map((b,k)=>({id:String(k),text:scope.MangaFlowTranslation.prepareSource(b.text)}));

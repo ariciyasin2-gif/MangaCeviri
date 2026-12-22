@@ -6,7 +6,7 @@
 
 > Bu eklentiyi benim direktiflerimle Claude Code geliştirdi.
 
-**Kaynak sürümü 0.6.1.** [Değişiklikler](DEVAM_NOTLARI.md) · [0.6.1 GitHub sürüm sayfası](https://github.com/ariciyasin2-gif/MangaCeviri/releases/tag/v0.6.1)
+**Kaynak sürümü 0.7.0.** [Değişiklikler](DEVAM_NOTLARI.md) · [0.7.0 GitHub sürüm sayfası](https://github.com/ariciyasin2-gif/MangaCeviri/releases/tag/v0.7.0)
 
 | Çeviri motoru | Durum |
 |---|---|
@@ -16,10 +16,15 @@
 | TranslateGemma 4B | Deneysel. Ollama ve ~3,3 GB model gerekir; yavaştır |
 | Claude API | İsteğe bağlı. Kendi API anahtarınızla çalışır ve kullanım ücretlidir |
 
-### 0.6.1 ile gelenler
+### 0.7.0 ile gelenler
 
-- **Claude maliyeti:** Başarısız veya yarım kalan sayfa, bölüm değiştirip geri dönünce kendiliğinden yeniden gönderilmez. Yeniden denemek için **Geçerli sayfayı çevir** kullanılır.
-- **Genel sözlük:** Menüde yazdığınız ama henüz kaydetmediğiniz terimler, menü kendini yenileyince silinmez.
+- **Yeni menü:** Sayfanın durumu ve sık kullanılan düğmeler ilk ekranda. Ayarlar Okuma, Çeviri, Sözlük ve Gelişmiş bölümlerinde; yalnızca seçili motorun ayarları görünür. Eklentinin artık bir simgesi var.
+- **Claude maliyeti:** Claude ve daha pahalı modeller yalnızca ücret bilgisini gösteren onay düğmesiyle başlar. Ayar, bölüm veya izin değişikliği gönderilmiş bir isteği kendiliğinden yinelemez. Yeniden denemek için **Geçerli sayfayı çevir** kullanılır.
+- **Çeviri kalitesi:** Büyük harfli balonlarda isim sanılıp İngilizce kalan yaklaşık 600 yaygın manga kelimesi artık çevrilir. Sözlük terimleri başka bir kelimenin içinde aranmaz.
+- **Okuma:** Gizlenen veya kayan sayfaların yazıları yeni sayfanın üstünde kalmaz. Çeviriler tam ekranda da görünür. 1'in solundaki tuşa basılı tutunca özgün sayfa görünür.
+- **Düzeltmeler:** Elle düzeltilen balonlar okuma yönü değişince kaybolmaz. Kaydedilmemiş sözlük metni menü yenilenince silinmez.
+
+Güncellemeden sonra, metni artık farklı hazırlanan eski sayfalar bir kez yeniden çevrilir. Claude kullanıyorsanız bu sayfalar yeniden ücretlendirilebilir.
 
 ### 0.6.0 ile gelenler
 
@@ -87,7 +92,7 @@ Canlı Claude isteği ve gerçek bir manga sitesinde uzun süreli okuma bu sür�
 
 ## Kolay kurulum (Node.js gerekmez)
 
-1. [0.6.1 sürüm sayfasından](https://github.com/ariciyasin2-gif/MangaCeviri/releases/tag/v0.6.1) **`MangaCeviri-0.6.1.zip`** dosyasını indirin. ZIP yaklaşık 384 MB ve PaddleOCR ile OPUS-MT modellerini içerir.
+1. [0.7.0 sürüm sayfasından](https://github.com/ariciyasin2-gif/MangaCeviri/releases/tag/v0.7.0) **`MangaCeviri-0.7.0.zip`** dosyasını indirin. ZIP yaklaşık 384 MB ve PaddleOCR ile OPUS-MT modellerini içerir.
 2. ZIP'e sağ tıklayıp **Tümünü ayıkla** ile bir klasöre çıkartın (ör. `C:\MangaCeviri`). Bu klasörü silmeyin; Chrome eklentiyi oradan çalıştırır.
 3. Chrome'da `chrome://extensions` (Edge'de `edge://extensions`) sayfasını açın, sağ üstten **Geliştirici modu**nu açın.
 4. **Paketlenmemiş öğe yükle**'ye tıklayıp çıkarttığınız, içinde `manifest.json` bulunan klasörü seçin.
@@ -96,7 +101,7 @@ Canlı Claude isteği ve gerçek bir manga sitesinde uzun süreli okuma bu sür�
 
 ### İsteğe bağlı: Claude ile daha anlamlı çeviri
 
-Menüde **Çeviri motoru → Claude (kendi API anahtarınla)** seçilebilir. Claude balonları kırpılmış görüntüleriyle birlikte görür: süslü yazıdaki OCR hatalarını düzeltir, deyimleri anlamına göre çevirir, konuşmanın tonunu ve sen/siz kullanımını korur.
+Menüde **Çeviri → Çeviri motoru → Claude** seçilebilir. Çeviri, ücret bilgisinin altındaki onay düğmesine basınca başlar. Claude balonları kırpılmış görüntüleriyle birlikte görür: süslü yazıdaki OCR hatalarını düzeltir, deyimleri anlamına göre çevirir, konuşmanın tonunu ve sen/siz kullanımını korur.
 
 1. API hesabınızı ve kullanım bakiyenizi [Claude Platform](https://platform.claude.com/) üzerinden kontrol edin.
 2. **API Keys** bölümünden anahtar oluşturun, Manga Çeviri menüsündeki alana yapıştırıp **Kaydet ve sına**'ya tıklayın.
@@ -122,13 +127,13 @@ npm run build
 
 `assets:install` paket içi WASM dosyalarını, PP-OCR ve OPUS modellerini hazırlar. Yaklaşık 600 MB veri indirir; kullanılan npm paketleri kilitlidir, indirmeler boyut/SHA-256 kontrolünden geçer. İndirmeler **geliştirme/paket hazırlama** sırasında yapılır. Çalışan eklenti uzaktan JavaScript veya model yüklemez. Node/npm yalnızca geliştirici kurulumunda gerekir.
 
-`dist/MangaCeviri-0.6.1.zip` dosyasını çıkartın. Chrome'da `chrome://extensions`, Edge'de `edge://extensions` sayfasında geliştirici modunu açıp çıkarttığınız, `manifest.json` içeren klasörü **Paketlenmemiş öğe yükle** ile seçin. Manga bölümünde araç çubuğundaki Manga Çeviri simgesinden etkinleştirin.
+`dist/MangaCeviri-0.7.0.zip` dosyasını çıkartın. Chrome'da `chrome://extensions`, Edge'de `edge://extensions` sayfasında geliştirici modunu açıp çıkarttığınız, `manifest.json` içeren klasörü **Paketlenmemiş öğe yükle** ile seçin. Manga bölümünde araç çubuğundaki Manga Çeviri simgesinden etkinleştirin.
 
 **Okuma → Yazı stilini eşleştir** seçeneği OCR satırlarının kalınlığını ve eğimini yaklaşık olarak çeviri kutularına uygular. Ayar mevcut kutuları anında biçimlendirir.
 
 **Yazı rengini eşleştir** dolgu rengini ve belirgin konturu örnekler. **Yazı tipi → Otomatik eşleştir**, her balonun okunabilen harflerini beş çevrimdışı manga fontuyla karşılaştırır. **Yazı stilini eşleştir** açıkken güvenilir bir aday bulunursa o font kullanılır. Menüden doğrudan paketli bir fontu, sistem yazı tipini veya cihazınızda kurulu bir fontu da seçebilirsiniz.
 
-Sayfa ve gerekiyorsa görsel CDN'i için izin verin. Ardından **Geçerli sayfayı çevir** veya otomatik çeviriyi kullanın. Orijinal/Türkçe geçişi, yazı boyutu ve RTL/LTR okuma yönü vardır. Katmana çift tıklayarak oturumluk Türkçe düzeltme yapılabilir.
+Sayfa ve gerekiyorsa görsel CDN'i için izin verin. Ardından **Geçerli sayfayı çevir** veya otomatik çeviriyi kullanın. Orijinal/Türkçe geçişi, yazı boyutu ve RTL/LTR okuma yönü vardır. Katmana çift tıklayarak Türkçe düzeltme yapılabilir; düzeltme saklanır.
 
 ### Yerel varlıklardan çevrimdışı hazırlama
 
@@ -152,7 +157,7 @@ Chrome 138+ masaüstünde tarayıcının yerleşik **Translator API**'si kullan�
 ollama pull translategemma:4b
 ```
 
-Eklentide **TranslateGemma 4B** anahtarını açın ve tarayıcının istediği yerel erişim iznini değerlendirin. Ollama veya model hazır değilse önceki motor korunur. Varsayılan adres `http://127.0.0.1:11434`; **Gelişmiş → Ollama ayarları** bölümünden değiştirilebilir. Hibrit mod için **Çeviri motoru → Hibrit · OPUS-MT + TranslateGemma** seçin. Hibrit ve TranslateGemma modları kapalıyken çeviri için Ollama kullanılmaz. Görsel değil, yalnızca konuşma metni yerel servise gönderilir.
+Menüde **Çeviri → Çeviri motoru → TranslateGemma 4B** seçip alttaki düğmeye basın ve tarayıcının istediği yerel erişim iznini değerlendirin. Ollama veya model hazır değilse önceki motor korunur. Varsayılan adres `http://127.0.0.1:11434`; aynı bölümdeki adres alanından değiştirilebilir. Hibrit mod için aynı listeden **Hibrit** seçin. Hibrit ve TranslateGemma modları kapalıyken çeviri için Ollama kullanılmaz. Görsel değil, yalnızca konuşma metni yerel servise gönderilir.
 
 Gerekirse Ollama'yı durdurup aynı terminal oturumunda yalnızca kendi eklenti kimliğinize izin vererek yeniden başlatın. PowerShell örneği:
 

@@ -59,7 +59,7 @@ function friendly(status, message) {
   if (status === 403) return 'Claude API bu anahtara izin vermedi (403). ' + message;
   if (status === 404) return 'Seçilen Claude modeli bu API hesabında bulunamadı (404). Başka bir model seçip yeniden sınayın.';
   if (status === 429) return 'Claude API sınırına ulaşıldı (429). Biraz bekleyip yeniden deneyin.';
-  if (status === 529 || status === 503) return 'Claude şu an yoğun; birazdan yeniden denenir.';
+  if (status === 529 || status === 503) return 'Claude şu an yoğun. Biraz sonra Geçerli sayfayı çevir düğmesiyle yeniden deneyin.';
   if (/credit|balance|billing/i.test(message)) return 'Claude API bakiyesi yetersiz. console.anthropic.com → Billing bölümünden bakiye yükleyin.';
   return 'Claude API hatası (' + status + '): ' + message;
 }
