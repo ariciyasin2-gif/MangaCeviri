@@ -12,6 +12,9 @@ export function maxPixelsForDevice(deviceMemory = globalThis.navigator?.deviceMe
 }
 export const PADDLE_MODELS = { det: 'models/PaddlePaddle/PP-OCRv6_tiny_det_onnx/inference.onnx', rec: 'models/PaddlePaddle/en_PP-OCRv5_mobile_rec_onnx/inference.onnx', recConfig: 'models/PaddlePaddle/en_PP-OCRv5_mobile_rec_onnx/inference.yml' };
 const MEAN = [0.485, 0.456, 0.406], STD = [0.229, 0.224, 0.225];
+// Piksel değeri (0-255) → tensör değeri tabloları: piksel başına bölme yapılmaz, sonuç bire bir aynıdır.
+const DET_LUT = MEAN.map((mean, c) => Float32Array.from({ length: 256 }, (_, v) => (v / 255 - mean) / STD[c]));
+const REC_LUT = Float32Array.from({ length: 256 }, (_, v) => v / 127.5 - 1);
 const abortError = () => new DOMException('İptal edildi', 'AbortError');
 
 /** inference.yml içindeki PostProcess.character_dict listesini okur (yalnızca düz ve tek tırnaklı YAML değerleri). */
@@ -37,7 +40,7 @@ function painter(makeCanvas) {
     x.clearRect(0, 0, dw, dh); x.drawImage(img, sx, sy, sw, sh, 0, 0, dw, dh);
     const data = x.getImageData(0, 0, dw, dh).data;
     // Algılama ve tanıma aynı beyaz zemine birleştirilmiş pikselleri kullanır.
-    for (let i = 0; i < data.length; i += 4) {
+    for (let i = 0, n = data.length; i < n; i += 4) {
       const alpha = data[i+3];
       if (alpha === 255) continue;
       for (let c=0; c<3; c++) data[i+c] = 255 - (255-data[i+c])*alpha/255;
@@ -51,7 +54,7 @@ export function activeBands(rgba, w, h, o = PADDLE_DEFAULTS) {
   const bands = [];
   for (let y = 0; y < h; y++) {
     let lo = 255, hi = 0;
-    for (let i = y * w * 4, e = i + w * 4; i < e; i += 4) { const gray = (rgba[i] * 77 + rgba[i + 1] * 150 + rgba[i + 2] * 29) >> 8; const v = rgba[i+3] === 255 ? gray : 255 - (255-gray)*rgba[i+3]/255; if (v < lo) lo = v; if (v > hi) hi = v; }
+    for (let i = y * w * 4, e = i + w * 4; i < e; i += 4) { const gray = (rgba[i] * 77 + rgba[i + 1] * 150 + rgba[i + 2] * 29) >> 8; const v = rgba[i+3] === 255 ? gray : 255 - (255-gray)*rgba[i+3]/255; if (v < lo) lo = v; if (v > hi) hi = v; if (hi - lo > o.blankRange) break; }
     if (hi - lo <= o.blankRange) continue;
     const y0 = Math.max(0, y - o.bandPad), y1 = Math.min(h, y + 1 + o.bandPad), last = bands.at(-1);
     if (last && y0 - last[1] <= o.bandGap) last[1] = y1; else bands.push([y0, y1]);
@@ -60,9 +63,8 @@ export function activeBands(rgba, w, h, o = PADDLE_DEFAULTS) {
 }
 /** RGBA → CHW, BGR sırası, ImageNet normalizasyonu (Paddle algılama eğitimiyle aynı); [y0, y0+vh) satırları, doldurma 0 (ortalama). */
 function detTensor(rgba, w, h, y0, vh) {
-  const t = new Float32Array(3 * w * h), n = w * h, off = y0 * w;
-  for (let i = 0; i < w * vh; i++) { const p = (i + off) * 4;
-    t[i] = (rgba[p + 2] / 255 - MEAN[0]) / STD[0]; t[n + i] = (rgba[p + 1] / 255 - MEAN[1]) / STD[1]; t[2 * n + i] = (rgba[p] / 255 - MEAN[2]) / STD[2]; }
+  const t = new Float32Array(3 * w * h), n = w * h, [B, G, R] = DET_LUT;
+  for (let i = 0, p = y0 * w * 4, end = w * vh; i < end; i++, p += 4) { t[i] = B[rgba[p + 2]]; t[n + i] = G[rgba[p + 1]]; t[2 * n + i] = R[rgba[p]]; }
   return t;
 }
 /** Dikey bir satırı 90° döndürerek güvenli bir yatay OCR kırpıntısı üretir. */
@@ -77,17 +79,18 @@ function rotatedCrop(img, box, makeCanvas, degrees) {
 }
 /** DB son işleme: eşik → 8-komşu bağlı bileşenler → eksen hizalı kutu → ortalama olasılık → unclip genişletmesi. */
 export function dbBoxes(prob, w, h, o = PADDLE_DEFAULTS) {
-  const mask = new Uint8Array(w * h);
-  for (let i = 0; i < w * h; i++) if (prob[i] > o.thresh) mask[i] = 1;
-  const stack = new Int32Array(w * h), boxes = [];
-  for (let s = 0; s < w * h; s++) {
+  // Maskenin çevresinde bir piksellik boş kenar vardır: komşu ararken sınır denetimi gerekmez.
+  const W = w + 2, mask = new Uint8Array(W * (h + 2)), { thresh } = o;
+  let count = 0;
+  for (let y = 0, i = 0; y < h; y++) for (let x = 0, m = (y + 1) * W + 1; x < w; x++, i++, m++) if (prob[i] > thresh) { mask[m] = 1; count++; }
+  const stack = new Int32Array(count), boxes = [];
+  for (let s = W + 1; count && s < mask.length; s++) {
     if (mask[s] !== 1) continue;
-    let top = 0, x0 = w, y0 = h, x1 = -1, y1 = -1; stack[top++] = s; mask[s] = 2;
+    let top = 0, x0 = w, y0 = h, x1 = -1, y1 = -1; stack[top++] = s; mask[s] = 0;
     while (top) {
-      const i = stack[--top], x = i % w, y = (i - x) / w;
+      const i = stack[--top], col = i % W, x = col - 1, y = (i - col) / W - 1; count--;
       if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
-      for (let dy = -1; dy <= 1; dy++) { const yy = y + dy; if (yy < 0 || yy >= h) continue;
-        for (let dx = -1; dx <= 1; dx++) { const xx = x + dx; if (xx < 0 || xx >= w) continue; const j = yy * w + xx; if (mask[j] === 1) { mask[j] = 2; stack[top++] = j; } } }
+      for (let row = i - W; row <= i + W; row += W) for (let j = row - 1; j <= row + 1; j++) if (mask[j] === 1) { mask[j] = 0; stack[top++] = j; }
     }
     const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
     if (Math.min(bw, bh) < o.minSize) continue;
@@ -162,8 +165,9 @@ export function planRecognition(boxes, o = PADDLE_DEFAULTS) {
   for (const it of items) { const g = groups.at(-1); if (g && g.length < o.batch && it.rw <= g[0].rw * o.batchSlack) g.push(it); else groups.push([it]); }
   return groups;
 }
-/** Event loop'a bir tur verir: iptal mesajı ancak böyle işlenebilir (WASM çalışması ve mikro görevler araya girmez). */
-const yieldTask = () => new Promise(r => setTimeout(r, 0));
+/** Event loop'a bir tur verir: iptal mesajı ancak böyle işlenebilir (WASM çalışması ve mikro görevler araya girmez).
+ *  setTimeout art arda çağrılınca her turda ~5 ms bekletir; postTask beklemeden sıraya girer. */
+const yieldTask = () => globalThis.scheduler?.postTask ? globalThis.scheduler.postTask(() => {}) : new Promise(r => setTimeout(r, 0));
 /**
  * Tüm görsel: algılama (en fazla detMaxWidth genişlik, örtüşen dikey dilimler, boş bantlar atlanır) → kırp → toplu tanıma → satır birleştirme.
  * signal verilirse her algılama/tanıma adımı arasında event loop'a dönülür ve iptal denetlenir.
@@ -195,7 +199,7 @@ export async function recognizeImage(img, width, height, deps, opts = {}, signal
     group.forEach((g, k) => {
       const rgba = paint(img, g.box.x, g.box.y, g.box.w, g.box.h, g.rw, H), base = k * 3 * n;
       for (let y = 0; y < H; y++) for (let x = 0; x < g.rw; x++) { const p = (y * g.rw + x) * 4, q = y * W + x;
-        t[base + q] = rgba[p + 2] / 127.5 - 1; t[base + n + q] = rgba[p + 1] / 127.5 - 1; t[base + 2 * n + q] = rgba[p] / 127.5 - 1; }
+        t[base + q] = REC_LUT[rgba[p + 2]]; t[base + n + q] = REC_LUT[rgba[p + 1]]; t[base + 2 * n + q] = REC_LUT[rgba[p]]; }
     });
     const out = await rec.run({ [rec.inputNames[0]]: new ort.Tensor('float32', t, [group.length, 3, H, W]) }); stats.recRuns++;
     const r = out[rec.outputNames[0]], [, T, C] = r.dims;
@@ -205,6 +209,7 @@ export async function recognizeImage(img, width, height, deps, opts = {}, signal
       const retryAngles = d.confidence < 78 && g.box.h > g.box.w * 1.25 ? [90, -90]
         : d.confidence < 68 && g.box.w > g.box.h * 1.5 ? [12, -12] : [];
       if (retryAngles.length) {
+        await step(); // Bir gruptaki 8 satırın 16 denemesi iptali saniyelerce bekletmesin.
         try {
           for (const angle of retryAngles) {
             const crop = rotatedCrop(img, g.box, makeCanvas, angle);
